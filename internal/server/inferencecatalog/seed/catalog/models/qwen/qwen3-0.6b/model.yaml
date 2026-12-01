@@ -546,10 +546,6 @@ specs:
     name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
   args:
   - --enable-metrics
-  - --device
-  - npu
-  - --attention-backend
-  - ascend
   - --dtype
   - bfloat16
   api:
