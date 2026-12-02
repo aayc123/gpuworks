@@ -544,6 +544,8 @@ specs:
   gpus:
     vendor: ppu
     name: (?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)
+  # Verified on PPU hardware with the pinned HGGC image and ModelScope FP8
+  # weights after removing --device npu and --attention-backend ascend.
   args:
   - --enable-metrics
   - --dtype

@@ -47,9 +47,11 @@ The layers are listed in merge order. Later layers generally override earlier on
 
 | Engine | Command | Baseline Env |
 |---|---|---|
-| vLLM | `vllm serve <model-path>`, `--host 127.0.0.1`, `--port`, `--served-model-name` (the deployment alias; the model path `/model` when no alias is set; omitted when headless); `--tensor-parallel-size` is always injected, and `--pipeline-parallel-size` is injected when greater than 1 | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `VLLM_HOST_IP=127.0.0.1`, `GLOO_SOCKET_IFNAME=lo`, `NCCL_SOCKET_IFNAME=lo` |
+| vLLM | `vllm serve <model-path>`, `--host 127.0.0.1`, `--port`, `--served-model-name` (the deployment alias; the model path `/model` when no alias is set; omitted when headless); `--tensor-parallel-size` is injected by default, and `--pipeline-parallel-size` is injected when greater than 1 | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, `VLLM_HOST_IP=127.0.0.1`, `GLOO_SOCKET_IFNAME=lo`, `NCCL_SOCKET_IFNAME=lo` |
 | SGLang | `python -m sglang.launch_server --model-path … --tp-size --pp-size --host --port --served-model-name` (all in the entrypoint; `--served-model-name` as for vLLM) | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` |
 | callable | `gpuworks-callable` (usually replaced by the template entrypoint); argv contains only template and user arguments. The template places platform facts using variables such as `${MODEL_PATH}`, `${API_HOST}`, and `${API_PORT}` (ADR 0036) | Same as above, with template env merged in |
+
+For single-GPU launches with `--omni` and an image tagged as vLLM-Omni 0.34.0 or later, GPUWorks leaves the default TP to the stage deployment configs. A multi-stage pipeline can set TP per stage in its deploy YAML or with `--stage-overrides`.
 
 All three have a `/dev/shm` baseline of 16 GiB (`shm_bytes` in the engine Profile, delivered through `GET /api/v1/engines`).
 This is only the baseline: the deployment's actual size adds the CPU memory tier on top of it, following the rules in "`/dev/shm` Size".
@@ -393,7 +395,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 <!-- translation-source-sha256: 80866c720eec3704f4c4c35ffc04a92217177fb0b31d16cecacdc779a5aeff4e # Deployment Launch Parameter Sources -->
 <!-- translation-source-sha256: 5e99ba37c02aaf654a4b3ad3f0eca30d3c09def5f30a817d9f402eecc7c97de3 ## Single Source of Truth and Two Boundaries -->
 <!-- translation-source-sha256: 95c975c07050d8ba781c9f7cda7799ad97f144a4ff19fdd8a289212d1504994c ## Layers at a Glance -->
-<!-- translation-source-sha256: 6a2fcc27cc96f75659122ac47beb16d3203191e8bf1c23d8bb092637a6a6e244 ## Engine Baseline -->
+<!-- translation-source-sha256: 752a745d697dc6535cd44bbdbc3e77672508bb51793562569736382ffc565a4b ## Engine Baseline -->
 <!-- translation-source-sha256: 9182790a3584e17825946558804ae1cd8b359c45ed587d55eed89ba31d31ccbf ## Parameter Dictionary -->
 <!-- translation-source-sha256: 6b487cfe74683ab95af8bc04b27fb4752ce73fe017067ca7c72532f40aa10050 ## GPU/Chip Dialects -->
 <!-- translation-source-sha256: 9680430205c7f1f6a48b9522e102381f0670171b97e4894feaaad023b7aa5985 ## Scheduler-Derived Values -->

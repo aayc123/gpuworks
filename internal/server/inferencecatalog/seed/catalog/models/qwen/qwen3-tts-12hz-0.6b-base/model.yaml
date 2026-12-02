@@ -9,7 +9,7 @@ specs:
   display_name_en: Ampere+ · BF16
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1
   weights:
     quantization: bf16
     sources:
@@ -25,6 +25,13 @@ specs:
     cc: '>=8.0'
   args:
   - --omni
+  placement:
+    language: starlark
+    resolver: |-
+      def resolve(gpu):
+          if gpu.count != 1 or gpu.nnodes != 1:
+              return reject("Qwen3-TTS Base uses one GPU on one node")
+          return {"GPU_COUNT": 1, "TP_SIZE": 1}
   api:
     health_endpoint: /health
     operations:

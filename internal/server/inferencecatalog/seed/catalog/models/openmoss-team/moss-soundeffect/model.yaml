@@ -11,7 +11,7 @@ specs:
   display_name_en: Ampere+ · BF16
   scenario: balanced
   engine: vllm
-  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.30.0-r4
+  image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1
   weights:
     quantization: bf16
     sources:
@@ -73,16 +73,9 @@ specs:
   - --trust-remote-code
   - --deploy-config
   - /usr/local/lib/python3.12/dist-packages/vllm_omni/deploy/moss_sound_effect.yaml
-  - --hf-overrides
-  - '{"codec_model_name_or_path":"/models/moss-audio-tokenizer"}'
-  - --gpu-memory-utilization
-  - '0.75'
-  - --enforce-eager
-  # Stage 0 of the bundled deploy config declares one device, so a launch with
-  # --tensor-parallel-size 2 exits before the engine is up. A card too small
-  # for the weights is answered by a larger card, never by a second one. The
-  # resolver sees one node's cards at a time: two nodes with a card apiece are
-  # the same two-device launch, so the node count is checked beside the count.
+  - --stage-overrides
+  - '{"0":{"gpu_memory_utilization":0.75,"enforce_eager":true},"1":{"hf_overrides":{"codec_model_name_or_path":"/models/moss-audio-tokenizer"}}}'
+  # Both stages share one GPU in the bundled deploy config.
   placement:
     language: starlark
     resolver: |-

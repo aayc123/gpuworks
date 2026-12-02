@@ -180,6 +180,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	}
 	var allocatorRewrite ascendAllocatorRewrite
 	if input.Engine.Name() == EngineVLLM {
+		params.omitDefaultTP = command.InterpretEngineDialect && strings.TrimSpace(overrides.CmdDisplay) == "" && vllmOmniUsesStageTP(input.Image, params)
 		if allocatorRewrite, err = prepareVLLMSleepable(&params); err != nil {
 			return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 		}

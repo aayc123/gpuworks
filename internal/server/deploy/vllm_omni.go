@@ -13,6 +13,20 @@ func isVLLMOmniLaunch(arguments []string) bool {
 	return false
 }
 
+// Omni 0.34 rejects a global TP flag when more than one stage could consume
+// it. On one GPU the automatic TP of one is redundant, so let the stage
+// config supply it. Explicit flags in the launch args keep their precedence.
+func vllmOmniUsesStageTP(image string, p Params) bool {
+	if p.AssignedGPUs != 1 || p.TensorParallel > 1 || p.PipelineParallel > 1 || p.DataParallel > 1 || p.multiRank() {
+		return false
+	}
+	if !isVLLMOmniLaunch(p.TemplateArgs) && !isVLLMOmniLaunch(p.ExtraArgs) {
+		return false
+	}
+	version := ImageEngineVersion("vllm-omni", image, "")
+	return version != "" && compareVersion(version, "0.34.0") >= 0
+}
+
 // DefaultApplicable leaves the GPU memory share of an omni launch to
 // vllm-omni. A vllm-omni pipeline sizes each stage from its deploy config
 // (Fish Speech: 0.6 for the talker, 0.1 for the codec), and a command-line
