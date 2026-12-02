@@ -12,17 +12,13 @@ the machine running MinerU.
 3. Wait for the deployment to be running and confirm engine startup in the instance logs.
 4. Note the deployment's **served model name** and create an **Inference service token** under **API Tokens**.
 
-The recipe reuses `gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2` and loads a
-pinned MinerU logits processor from a catalog asset. No Python packages are
-installed at startup. Model management acquires and mounts weights separately
-from the image. The recipe uses FP16 and a 16384-token maximum context.
+The Ampere+ recipe uses `gpuworks/gpuworks-runner:cuda13.0-vllm0.34.0-r1` and loads a Model Runner V2 MinerU logits processor from a catalog asset. It handles `no_repeat_ngram_size` from the client.
+The Turing recipe uses `gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2` and selects the original processor's V1 interface with `VLLM_USE_V2_MODEL_RUNNER=0`.
+Both recipes load their processors offline. Model management acquires and mounts the weights. Both use FP16 and a 16384-token maximum context.
 Meet the image's NVIDIA driver requirements; weight size is not the total
 inference memory requirement.
-The recipe sets `VLLM_USE_V2_MODEL_RUNNER=0` to match the processor's V1
-interface. Do not remove this setting independently: the default V2 interface
-in 0.31 rejects this processor.
 
-This combination has parsed a one-page PDF through the GPUWorks gateway on a
+The Turing recipe has parsed a one-page PDF through the GPUWorks gateway on a
 Quadro RTX 8000 (SM 7.5), producing Markdown with body text and a table. That
 validation used the pinned client versions below.
 
@@ -100,7 +96,7 @@ See the [MinerU model card](https://huggingface.co/opendatalab/MinerU2.5-2509-1.
 and [GPUStack remote backend integration](https://github.com/gpustack/community-inference-backends/tree/main/mineru).
 
 <!-- translation-source-sha256: 643d0ad0e2555e4a066ce2c869cd14ac7ae8c807db140f08793e2a82965e33e9 # Connect MinerU to a remote vision model -->
-<!-- translation-source-sha256: fc1a2e97a8723546a93893b9616f89eb0274153eea195dcdabeb70b5119d5548 ## Deploy the vision model -->
+<!-- translation-source-sha256: 56a34e36be6a971c491afae6006d88c929f66916061942b06f9ffd90a94fe59f ## Deploy the vision model -->
 <!-- translation-source-sha256: 730d62948baecd12de4e994d974edf01655566f7910511de84b300f6de1d7358 ## Configure the parsing client -->
 <!-- translation-source-sha256: 3655c6b99ad7bcceb825e86a2cb84bd6a7bb8ed94c28c58624ba060451f4a768 ## Inspect status and diagnose errors -->
 <!-- translation-source-sha256: af584c84c26cf227a722e7cfe3d5863d3bc47df288405a21fd1c6ad6714d4aa1 ## Interface and scope -->
