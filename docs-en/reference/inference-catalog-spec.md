@@ -753,7 +753,7 @@ Some settings let an engine run on a given piece of hardware or a given model at
 
 | Cost | vLLM spelling | SGLang spelling | Level |
 |---|---|---|---|
-| `graph_disabled` | `--enforce-eager`, `cudagraph_mode: NONE` in `--compilation-config`, `-O0` or `mode: 0` (both only without `cudagraph_mode`), `enforce_eager: true` in `--speculative-config` | `--disable-cuda-graph` | Must be explained |
+| `graph_disabled` | `--enforce-eager`, `cudagraph_mode: NONE` in `--compilation-config`, `-O0` or `mode: 0` (both only without `cudagraph_mode`), `enforce_eager: true` in `--speculative-config`, `enforce_eager: true` for a stage in vLLM-Omni's `--stage-overrides` | `--disable-cuda-graph` | Must be explained |
 | `prefix_cache_disabled` | `--no-enable-prefix-caching` | `--disable-radix-cache` | Must be explained |
 | `concurrency_capped` | `--max-num-seqs` | `--max-running-requests` | ≤ 4 must be explained; 5–8 shown only |
 | `chunked_prefill_disabled` | `--no-enable-chunked-prefill` | `--chunked-prefill-size -1` | Must be explained |
@@ -764,6 +764,8 @@ Some settings let an engine run on a given piece of hardware or a given model at
 | `kernel_fallback` | `--attention-backend TRITON_ATTN`, environment switches that turn a fast kernel off such as `VLLM_USE_DEEP_GEMM=0` | — | Shown only |
 
 The registry reads `args`, `env`, and the flags in `entrypoint`, `pre_start_argv` and `manual_command` split by shell quoting rules: a quoted JSON value with spaces is one value, and the command inside `sh -c '…'` is read word by word. Each input is read on its own, so a `--compilation-config` written across two inputs is not merged. vLLM's underscore spelling (`--max_num_seqs`) counts as the dashed one, and the reported `param` is the dashed form. `backend: eager` in `--compilation-config` is only the torch.compile backend; it does not stop graph replay and is not `graph_disabled`.
+
+A vLLM-Omni pipeline is made of stages, each an engine of its own. It refuses a top-level engine flag that would apply to more than one stage, so a setting meant for one stage is written in `--stage-overrides`: a JSON object keyed by stage id whose keys are engine arguments in their underscore spelling, for example `{"0":{"enforce_eager":true},"1":{"max_num_seqs":1}}`. The registry grades each key as the flag it stands for, by the table above: a switch set to `true` counts as `--<key>`, one set to `false` as `--no-<key>` (`enable_prefix_caching: false` is `--no-enable-prefix-caching`), a number or string is the flag's value, and a nested `compilation_config` or `speculative_config` is read as that config. The reported `param` is `--stage-overrides.<stage>.<key>`, so a performance-costing setting moved into a stage still needs its reason stated for that stage.
 
 A spec states its reasons in `performance_tradeoffs`, one entry per setting:
 
@@ -782,7 +784,7 @@ performance_tradeoffs:
 
 | Field | Constraints |
 |---|---|
-| `param` | Required, unique within the spec; the name the registry reports: a switch as the flag itself (`--enforce-eager`), a key inside a JSON value as `<flag>.<key>` (`--compilation-config.cudagraph_mode`, `--speculative-config.enforce_eager`), an environment variable as `env:<name>`, and `-O0` as `-O`. Import fails when the launch no longer sets the setting: a reason must not outlive its setting |
+| `param` | Required, unique within the spec; the name the registry reports: a switch as the flag itself (`--enforce-eager`), a key inside a JSON value as `<flag>.<key>` (`--compilation-config.cudagraph_mode`, `--speculative-config.enforce_eager`), a setting of one vLLM-Omni stage as `--stage-overrides.<stage>.<key>` (`--stage-overrides.0.enforce_eager`), an environment variable as `env:<name>`, and `-O0` as `-O`. Import fails when the launch no longer sets the setting: a reason must not outlive its setting |
 | `reason` | Required; values in the table below |
 | `detail_en` / `detail_zh` | Both required; say at which step and how the faster path fails. This is template content written by the author, like display names |
 | `link` | Required when `reason: upstream_bug`, optional otherwise; must be an http(s) URL |
@@ -856,7 +858,7 @@ Warnings do not block import. A successful import response includes the same `wa
 <!-- translation-source-sha256: c43a7f1c915e00849d832b88aa1423056a03dc492634a4d24793ca3c94807e8d ### api.request_stats: Per-Request Statistics in Responses -->
 <!-- translation-source-sha256: 9203eaf09250b38d293f241e7f2aee52baa7d892ee3c1ebfa30c885089dc3235 ## components: Multiple Weight Sets -->
 <!-- translation-source-sha256: 5ffa7b32ad221104b1942267515674a5d244169f2e115e30796d882f6ccf52d0 ## dirs: Managed Writable Directories -->
-<!-- translation-source-sha256: 7620f9348a37aef34bcf86161854f38f331c06682ad4a107b572bec32258b27f ## performance_tradeoffs: Reasons for Performance-Costing Settings -->
+<!-- translation-source-sha256: cc9d92bfbc4505743fa35fd9d4cbd5c197349e14c06d5f4b6ecfc4bbf58b75bf ## performance_tradeoffs: Reasons for Performance-Costing Settings -->
 <!-- translation-source-sha256: 2ebe9bf5d43fdc1e745261f42679fd5503d1e94c1c37aaa7ffffdc4a46edbf40 ## Pre-Import Checks and Warnings -->
 <!-- translation-source-sha256: 439b1bcae33f36e507bd1217f4552947335ee6d22d0072b928a34e3ba1fbd9ac ## Validation Entry Points and Tools -->
 <!-- translation-localized-code-block: a580200df2b28bc011bb736a64288086932955375e5ae8897762ee97bd667e26 8e0792250b6c0eb3ec0dad5bfca28308dc0b1afeb27e9c33bb24ddb21e20ba07 -->

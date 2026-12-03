@@ -755,7 +755,7 @@ dirs:
 
 | 代价（cost） | vLLM 写法 | SGLang 写法 | 级别 |
 |---|---|---|---|
-| `graph_disabled` | `--enforce-eager`、`--compilation-config` 里 `cudagraph_mode: NONE`、`-O0` 或 `mode: 0`（都只在没写 `cudagraph_mode` 时）、`--speculative-config` 里 `enforce_eager: true` | `--disable-cuda-graph` | 必须说明 |
+| `graph_disabled` | `--enforce-eager`、`--compilation-config` 里 `cudagraph_mode: NONE`、`-O0` 或 `mode: 0`（都只在没写 `cudagraph_mode` 时）、`--speculative-config` 里 `enforce_eager: true`、vLLM-Omni `--stage-overrides` 里某个 stage 的 `enforce_eager: true` | `--disable-cuda-graph` | 必须说明 |
 | `prefix_cache_disabled` | `--no-enable-prefix-caching` | `--disable-radix-cache` | 必须说明 |
 | `concurrency_capped` | `--max-num-seqs` | `--max-running-requests` | ≤ 4 必须说明；5–8 只提示 |
 | `chunked_prefill_disabled` | `--no-enable-chunked-prefill` | `--chunked-prefill-size -1` | 必须说明 |
@@ -766,6 +766,8 @@ dirs:
 | `kernel_fallback` | `--attention-backend TRITON_ATTN`，环境变量 `VLLM_USE_DEEP_GEMM=0` 等关掉快速内核的开关 | — | 只提示 |
 
 登记表读 `args`、`env`，以及 `entrypoint`、`pre_start_argv`、`manual_command` 里按 shell 引号规则切开的参数：引号里带空格的 JSON 值算一个值，`sh -c '…'` 里的命令逐词读。每个输入单独读，写在两个输入里的 `--compilation-config` 不合并。vLLM 的下划线写法（`--max_num_seqs`）等同连字符写法，报出的 `param` 是连字符形式。`--compilation-config` 的 `backend: eager` 只是 torch.compile 的后端，不关图回放，不算 `graph_disabled`。
+
+vLLM-Omni 的流水线由多个 stage 组成，每个 stage 是一个独立的引擎；会作用到多个 stage 的顶层引擎参数会被它拒绝，只给某个 stage 的设置写在 `--stage-overrides` 里：一个按 stage id 分组的 JSON，键是引擎参数的下划线写法，例如 `{"0":{"enforce_eager":true},"1":{"max_num_seqs":1}}`。登记表把每个键当作它对应的参数来分级，和上表一致：值为 `true` 的开关等同 `--<键>`，值为 `false` 的等同 `--no-<键>`（`enable_prefix_caching: false` 即 `--no-enable-prefix-caching`），数值和字符串是该参数的取值，嵌套的 `compilation_config`、`speculative_config` 按对应的配置读。报出的 `param` 是 `--stage-overrides.<stage>.<键>`，所以挪进某个 stage 的降速参数仍然要在这个 stage 上说明理由。
 
 spec 用 `performance_tradeoffs` 写明理由，每项对应一个参数：
 
@@ -784,7 +786,7 @@ performance_tradeoffs:
 
 | 字段 | 约束 |
 |---|---|
-| `param` | 必填，同一 spec 内不重复；写登记表报出的名字：开关写参数本身（`--enforce-eager`），JSON 值里的键写 `<参数>.<键>`（`--compilation-config.cudagraph_mode`、`--speculative-config.enforce_eager`），环境变量写 `env:<名字>`，`-O0` 写 `-O`。启动参数里已经没有这个降速参数时导入失败——理由不能比参数活得久 |
+| `param` | 必填，同一 spec 内不重复；写登记表报出的名字：开关写参数本身（`--enforce-eager`），JSON 值里的键写 `<参数>.<键>`（`--compilation-config.cudagraph_mode`、`--speculative-config.enforce_eager`），vLLM-Omni 某个 stage 的设置写 `--stage-overrides.<stage>.<键>`（`--stage-overrides.0.enforce_eager`），环境变量写 `env:<名字>`，`-O0` 写 `-O`。启动参数里已经没有这个降速参数时导入失败——理由不能比参数活得久 |
 | `reason` | 必填，取值见下表 |
 | `detail_en` / `detail_zh` | 都必填，写清楚快的那条路在哪一步、以什么方式失败；这是模板内容，和显示名一样由作者撰写 |
 | `link` | `reason: upstream_bug` 时必填，其余可选；必须是 http(s) URL |

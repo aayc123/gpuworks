@@ -76,6 +76,11 @@ specs:
   - --stage-overrides
   - '{"0":{"gpu_memory_utilization":0.75,"enforce_eager":true},"1":{"hf_overrides":{"codec_model_name_or_path":"/models/moss-audio-tokenizer"}}}'
   # Both stages share one GPU in the bundled deploy config.
+  performance_tradeoffs:
+  - param: --stage-overrides.0.enforce_eager
+    reason: model_architecture_requires
+    detail_en: "The talker (stage 0) has run eager since this profile's A100 verification, and vLLM-Omni's bundled MOSS-VoiceGenerator config calls the MOSS talker not CUDA-graph-safe. On H20-3e with vLLM-Omni 0.30.0 the talker's graphs captured and a speech request passed, but startup took 821 s, past the default 600 s limit. Not measured with graphs on vLLM-Omni 0.34.0 or on A100."
+    detail_zh: "该档自 A100 验证起 talker（stage 0）一直以 eager 运行，vLLM-Omni 自带的 MOSS-VoiceGenerator 配置注明 MOSS talker 不兼容 CUDA Graph。在 H20-3e、vLLM-Omni 0.30.0 上 talker 图捕获成功且语音请求通过，但启动耗时 821 s，超过默认的 600 s 上限。未在 vLLM-Omni 0.34.0 或 A100 上测试开图。"
   placement:
     language: starlark
     resolver: |-
