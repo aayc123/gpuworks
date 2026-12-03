@@ -11,10 +11,10 @@ import (
 // patchedImageWarning reports the warning for a spec that patches its own
 // runtime run on another image. Its pre-start script or assets are written
 // for the engine sources of its own image; another image may be refused by
-// the patch inside the container (the Voxtral realtime patch refusing vLLM
-// 0.34 sources) and fail the start. The catalog records that such a step
-// exists but not what it does, so the platform states the risk instead of
-// deciding: a version-agnostic script gets the same warning.
+// the patch inside the container (the Voxtral realtime patch refuses vLLM
+// sources it is not pinned to) and fail the start. The catalog records that
+// such a step exists but not what it does, so the platform states the risk
+// instead of deciding: a version-agnostic script gets the same warning.
 func patchedImageWarning(requestedImage string, spec *store.InferenceSpecRow, selection templateSelection) *messages.Warning {
 	if spec == nil {
 		return nil
