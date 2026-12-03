@@ -618,6 +618,8 @@ api:
 
 `max_reference_images` 只能用在 `openai.image.edit` 上，声明一次编辑最多接受几张参考图（正整数，缺省为 1；平台不设上限，按引擎实际支持的张数填写）。每张参考图都是 multipart 请求里的一个 `image` 部分，按上传顺序排列；试验场据此允许多选、显示顺序并限制张数。
 
+`requires_inline_image: true` 只能用在 `openai.chat` 上，声明这个服务只回答带一张内联图片的消息：图片必须是 OpenAI `image_url` 内容块里的 `data:image/...;base64,...`，纯文本消息和远程图片 URL 都会被拒绝。海光 callable 档的 `vision_remote_adapter` 就是这样：纯文本报 `vision request requires one inline image_url`，远程 URL 报 `vision adapter accepts only inline base64 image_url data URLs`。声明后，模板页「调用方法」的 curl / Python 示例把 `content` 写成标准的多模态形式：一段文本加一张可以直接解码的 32×32 PNG（部分图像处理器拒绝边长小于一个合并 patch 的图片，所以不用 1×1）。它只影响示例，从不改写实际请求；能接受纯文本的视觉模型（如 vLLM 档）不要声明。
+
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
 `input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
 操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。

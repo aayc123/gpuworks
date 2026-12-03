@@ -41,6 +41,14 @@ type Operation struct {
 	// each sent as one more "image" part of the multipart request. Only
 	// openai.image.edit takes it; unset means one (ReferenceImageLimit).
 	MaxReferenceImages int `yaml:"max_reference_images,omitempty" json:"max_reference_images,omitempty"`
+	// RequiresInlineImage marks a chat operation whose service answers only a
+	// request that carries an image inline: an OpenAI image_url content part
+	// holding a data:image/...;base64 URL. The callable vision adapters are
+	// such services: they never fetch a remote URL and refuse a text-only
+	// message. Only openai.chat takes it. It shapes the generated usage
+	// example, which then sends a text part and one decodable picture
+	// (chatExampleContent); requests are never changed by it.
+	RequiresInlineImage bool `yaml:"requires_inline_image,omitempty" json:"requires_inline_image,omitempty"`
 }
 
 // ReferenceImageLimit is how many reference images a request of this operation

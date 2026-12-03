@@ -43,7 +43,7 @@ func BuildExample(operation Operation, model string) (Example, error) {
 	switch operation.Type {
 	case OperationChat:
 		request.ContentType = "application/json"
-		messages := []any{map[string]any{"role": "user", "content": exampleText(operation, ChatExampleInput, "Hello")}}
+		messages := []any{map[string]any{"role": "user", "content": chatExampleContent(operation)}}
 		body, composeErr := ComposeRequest(operation, model, map[string]any{"messages": messages, "stream": operation.Mode == "stream"}, exampleInputs(operation), nil)
 		if composeErr != nil {
 			return Example{}, composeErr
@@ -137,6 +137,27 @@ func BuildExample(operation Operation, model string) (Example, error) {
 	example.Curl = renderCurl(example, model)
 	example.Python = renderPython(example, model, definition)
 	return example, nil
+}
+
+// exampleImagePNG is the picture an example sends where the request must
+// carry one inline: a 32x32 solid red PNG, base64-encoded. It is a real
+// picture because the service decodes it, and not a smaller one because an
+// image processor may refuse a side shorter than one merged patch
+// (transformers' Glm4vImageProcessor raises below 28 px up to v4.57); 32 px
+// covers the 14x2 and the 16x2 patch layouts.
+const exampleImagePNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQCgUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC"
+
+// chatExampleContent is the user message of the chat example: plain text, or,
+// for an operation that requires an inline image, the OpenAI multimodal form
+// of one text part followed by one image_url part holding a data URL.
+func chatExampleContent(operation Operation) any {
+	if !operation.RequiresInlineImage {
+		return exampleText(operation, ChatExampleInput, "Hello")
+	}
+	return []any{
+		map[string]any{"type": "text", "text": exampleText(operation, ChatExampleInput, "Describe this image.")},
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:image/png;base64," + exampleImagePNG}},
+	}
 }
 
 func exampleInputs(operation Operation) map[string]any {
@@ -261,9 +282,9 @@ func renderPython(example Example, model string, definition Definition) string {
 		if err := json.Indent(&pretty, request.Body, "", "    "); err != nil {
 			pretty.Write(request.Body)
 		}
-		lines = append(lines, "payload = "+pretty.String(), fmt.Sprintf("response = requests.%s(base_url + %s, headers=headers, json=payload)", strings.ToLower(request.Method), strconv.Quote(request.Endpoint)))
+		lines = append(lines, "payload = "+pythonLiteral(pretty.Bytes()), fmt.Sprintf("response = requests.%s(base_url + %s, headers=headers, json=payload)", strings.ToLower(request.Method), strconv.Quote(request.Endpoint)))
 	} else {
-		lines = append(lines, fmt.Sprintf("data = {\"model\": %s}", strconv.Quote(model)), "with open(\"audio.wav\", \"rb\") as audio:", fmt.Sprintf("    response = requests.%s(base_url + %s, headers=headers, data=data, files={\"file\": audio})", strings.ToLower(request.Method), strconv.Quote(request.Endpoint)))
+		lines = append(lines, pythonMultipart(request)...)
 	}
 	lines = append(lines, "response.raise_for_status()")
 	if len(example.FollowUps) == 0 {
@@ -287,6 +308,98 @@ func renderPython(example Example, model string, definition Definition) string {
 		"content.raise_for_status()", "open(\"result.mp4\", \"wb\").write(content.content)",
 	)
 	return strings.Join(lines, "\n")
+}
+
+// pythonLiteral rewrites a JSON document as the Python literal of the same
+// value. Objects, arrays, numbers and strings with their escapes read the same
+// in both, as this package encodes them; only true, false and null differ:
+// Python spells them True, False and None, and a snippet that keeps the JSON
+// spelling stops at NameError before it sends anything. The words are left
+// alone inside a string.
+func pythonLiteral(document []byte) string {
+	var out strings.Builder
+	out.Grow(len(document))
+	inString := false
+	for index := 0; index < len(document); index++ {
+		char := document[index]
+		if inString {
+			out.WriteByte(char)
+			switch char {
+			case '\\':
+				// What follows is escaped, a quote included: copy it unread.
+				if index+1 < len(document) {
+					index++
+					out.WriteByte(document[index])
+				}
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		rest := document[index:]
+		switch {
+		case char == '"':
+			inString = true
+			out.WriteByte(char)
+		case bytes.HasPrefix(rest, []byte("true")):
+			out.WriteString("True")
+			index += len("true") - 1
+		case bytes.HasPrefix(rest, []byte("false")):
+			out.WriteString("False")
+			index += len("false") - 1
+		case bytes.HasPrefix(rest, []byte("null")):
+			out.WriteString("None")
+			index += len("null") - 1
+		default:
+			out.WriteByte(char)
+		}
+	}
+	return out.String()
+}
+
+// pythonMultipart renders the statements that send a multipart/form-data
+// request, one part per form field. Every part goes through files=, because
+// requests sends a dict given as data= alone as
+// application/x-www-form-urlencoded: the gateway finds no model in such a
+// body, and an engine's multipart route does not read it as a form. A text
+// field is the tuple (None, value); a "@path" value, as in curl -F, is that
+// file opened for upload.
+func pythonMultipart(request ExampleRequest) []string {
+	keys := make([]string, 0, len(request.Form))
+	uploads := 0
+	for key, value := range request.Form {
+		keys = append(keys, key)
+		if strings.HasPrefix(value, "@") {
+			uploads++
+		}
+	}
+	sort.Strings(keys)
+	var opened, parts []string
+	for _, key := range keys {
+		path, upload := strings.CutPrefix(request.Form[key], "@")
+		if !upload {
+			parts = append(parts, fmt.Sprintf("%s: (None, %s),", strconv.Quote(key), strconv.Quote(request.Form[key])))
+			continue
+		}
+		handle := "upload"
+		if uploads > 1 {
+			handle = fmt.Sprintf("upload_%d", len(opened)+1)
+		}
+		opened = append(opened, fmt.Sprintf("open(%s, \"rb\") as %s", strconv.Quote(path), handle))
+		parts = append(parts, fmt.Sprintf("%s: %s,", strconv.Quote(key), handle))
+	}
+	lines := []string{"# files= makes requests send multipart/form-data; (None, value) is a plain form field."}
+	indent := ""
+	if len(opened) > 0 {
+		lines = append(lines, "with "+strings.Join(opened, ", ")+":")
+		indent = "    "
+	}
+	lines = append(lines, indent+"form = {")
+	for _, part := range parts {
+		lines = append(lines, indent+"    "+part)
+	}
+	return append(lines, indent+"}",
+		fmt.Sprintf("%sresponse = requests.%s(base_url + %s, headers=headers, files=form)", indent, strings.ToLower(request.Method), strconv.Quote(request.Endpoint)))
 }
 
 func shellToken(value string) string {
