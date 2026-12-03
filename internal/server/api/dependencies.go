@@ -118,7 +118,7 @@ type Deps struct {
 	Store         *store.Store
 	Bus           *bus.Bus
 	Log           *slog.Logger
-	SessionCount  func() int       // from hub
+	Health        HealthHooks
 	AgentConnect  http.HandlerFunc // hub.ServeWS
 	InstallSh     http.HandlerFunc // install script
 	RecentRejects func() []dto.AgentReject
@@ -251,6 +251,15 @@ type Deps struct {
 	BenchmarkArtifactDir string
 }
 
+// HealthHooks are what /healthz and /api/v1/healthz read besides the store.
+type HealthHooks struct {
+	// SessionCount is the agent connections this process holds (the hub).
+	SessionCount func() int
+	// MemberAnswers is what a control-plane cluster member says of itself on
+	// the authenticated /api/v1/healthz; nil on a server that is no member.
+	MemberAnswers func(context.Context) dto.MemberAnswers
+}
+
 // PeerSyncHooks groups explicitly sourced model/image operations
 // so the API dependency surface remains stable as the peer protocol grows.
 type PeerSyncHooks struct {
@@ -284,6 +293,9 @@ type NodeRuntimeHooks interface {
 	UCXNetlinkHang(uuid string) *proto.UCXNetlinkHang
 	RuntimeProxy(uuid string) *proto.RuntimeProxyStatus
 	RestartRuntime(ctx context.Context, uuid string) (*proto.RuntimeProxyStatus, error)
+	// DialedServerURL is the server address the node's agent reported dialing
+	// for its live connection, "" when unknown; live, never stored.
+	DialedServerURL(uuid string) string
 }
 type apiHandlers struct {
 	sessionPolicy        auth.SessionPolicy
@@ -325,6 +337,9 @@ type apiHandlers struct {
 	// digests, its one-time setup codes and what was seen of its setup
 	// (slurmcluster.Memory, one Forget for a deleted entry).
 	slurm *slurmcluster.Memory
+	// platformTokenCheckLog rate-limits the log of platform tokens the
+	// store could not check (platform_token_check.go).
+	platformTokenCheckLog platformTokenCheckLog
 }
 
 // orders is the server's order lock and placement hints: Deps.Orders, or for

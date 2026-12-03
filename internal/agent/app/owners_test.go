@@ -156,6 +156,7 @@ var streamOwners = map[string]owner{
 	proto.StreamCtrl:             ownElsewhere,
 	proto.StreamAgentUpgrade:     ownElsewhere,
 	proto.StreamTelemetry:        ownElsewhere,
+	proto.StreamLaneRetire:       ownElsewhere, // served by the connection (agent/conn)
 }
 
 // stateOwners is the owner of every field the server syncs
@@ -222,7 +223,7 @@ var fieldOwners = map[string]owner{
 
 	"engine": ownInstances, "servingForward": ownInstances,
 
-	"cardSmoke": ownCards, "cardSmokeCtx": ownCards, "checks": ownCards, "pcie": ownCards, "nvlink": ownCards,
+	"cardSmoke": ownCards, "checks": ownCards, "pcie": ownCards, "nvlink": ownCards,
 	"xid": ownCards, "occupancy": ownCards, "accelerator": ownCards, "dcgmMode": ownCards,
 	"instanceCardIdents": ownCards, "heldCards": ownCards, "sleepingCards": ownCards,
 	"partitionProbe": ownCards, "partitionProbeStateMu": ownCards,

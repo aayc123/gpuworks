@@ -304,6 +304,7 @@ func BuildVLLM(p Params) ResolvedLaunch {
 		env[key] = value
 	}
 
+	vllmImageHMAOff(b, p, templateArgs)
 	argv := append(append(b.args(), templateArgs...), p.ExtraArgs...)
 
 	return ResolvedLaunch{

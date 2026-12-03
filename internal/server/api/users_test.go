@@ -26,7 +26,7 @@ func disabledAccountUser(t *testing.T, rig *tokenRig, username string) (store.Us
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := store.User{Username: username, PasswordHash: admin.PasswordHash, Role: "user"}
+	user := store.User{TenantID: store.DefaultTenantID, Username: username, PasswordHash: admin.PasswordHash, Role: "user"}
 	if err := rig.st.DB().Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +279,46 @@ func TestTheAssistantNeverReadsAccountsOrIdentities(t *testing.T) {
 		}
 		if aihelper.DeniedRoutes()[pattern] == "" {
 			t.Fatalf("%s is denied without a reason", pattern)
+		}
+	}
+}
+
+// Disable and enable answer the account as stored: updated_at is the time
+// the write stored, the same a following list reads, not the value from
+// before the write.
+func TestDisableAndEnableAnswerTheStoredUpdatedAt(t *testing.T) {
+	rig := newTokenRig(t)
+	t.Cleanup(func() { _ = rig.st.Close() })
+	user, _ := disabledAccountUser(t, rig, "member")
+	listed := func() string {
+		t.Helper()
+		var list struct {
+			Items []map[string]any `json:"items"`
+		}
+		rec := rig.do(rig.session, http.MethodGet, "/api/v1/users", "")
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil {
+			t.Fatalf("list = %d %s", rec.Code, rec.Body)
+		}
+		for _, item := range list.Items {
+			if item["username"] == "member" {
+				return item["updated_at"].(string)
+			}
+		}
+		t.Fatalf("member not listed: %s", rec.Body)
+		return ""
+	}
+	for _, action := range []string{"disable", "enable"} {
+		fixAccountTimes(t, rig)
+		rec := rig.do(rig.session, http.MethodPost, fmt.Sprintf("/api/v1/users/%d/%s", user.ID, action), "")
+		var body map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("%s = %d %s", action, rec.Code, rec.Body)
+		}
+		if body["updated_at"] == "2026-11-02T09:00:00Z" {
+			t.Fatalf("%s answered the updated_at from before the write: %s", action, rec.Body)
+		}
+		if got, stored := body["updated_at"], listed(); got != stored {
+			t.Fatalf("%s answered updated_at %v, the list reads %v", action, got, stored)
 		}
 	}
 }

@@ -50,7 +50,7 @@ func insertUser(t *testing.T, st *Store, username, role string, localAdmin bool)
 	if err := st.DB().First(&existing).Error; err != nil {
 		t.Fatal(err)
 	}
-	u := &User{Username: username, PasswordHash: existing.PasswordHash, Role: role, LocalAdmin: localAdmin}
+	u := &User{TenantID: DefaultTenantID, Username: username, PasswordHash: existing.PasswordHash, Role: role, LocalAdmin: localAdmin}
 	if err := st.DB().Create(u).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -175,11 +175,11 @@ func TestDisableDeletesSessionsAndRefusesEveryCredentialUntilEnabled(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := st.ResolveAPIKey(key); !ok {
+	if _, resolveErr := st.ResolveAPIKey(key); resolveErr != nil {
 		t.Fatal("the key did not verify before the disable")
 	}
-	if _, _, ok := st.VerifyPlatformToken(token); !ok {
-		t.Fatal("the token did not verify before the disable")
+	if _, _, err := st.VerifyPlatformToken(token); err != nil {
+		t.Fatalf("the token did not verify before the disable: %v", err)
 	}
 
 	if _, err := st.DisableUser(u.ID); err != nil {
@@ -195,11 +195,11 @@ func TestDisableDeletesSessionsAndRefusesEveryCredentialUntilEnabled(t *testing.
 	}
 	// Cached credentials of this process were forgotten with the disable, so
 	// these re-read and refuse rather than serving their TTL.
-	if _, ok := st.ResolveAPIKey(key); ok {
+	if _, resolveErr := st.ResolveAPIKey(key); !errors.Is(resolveErr, ErrInvalidAPIKey) {
 		t.Fatal("a disabled user's API key still verifies")
 	}
-	if _, _, ok := st.VerifyPlatformToken(token); ok {
-		t.Fatal("a disabled user's platform token still verifies")
+	if _, _, err := st.VerifyPlatformToken(token); !errors.Is(err, ErrInvalidPlatformToken) {
+		t.Fatalf("a disabled user's platform token = %v, want ErrInvalidPlatformToken", err)
 	}
 	// The data is kept: enabling restores everything.
 	if _, err := st.EnableUser(u.ID); err != nil {
@@ -208,11 +208,11 @@ func TestDisableDeletesSessionsAndRefusesEveryCredentialUntilEnabled(t *testing.
 	if _, err := st.AuthenticateUser("alice", "gpuworks-test-password-2026"); err != nil {
 		t.Fatalf("enabled sign-in = %v", err)
 	}
-	if _, ok := st.ResolveAPIKey(key); !ok {
+	if _, resolveErr := st.ResolveAPIKey(key); resolveErr != nil {
 		t.Fatal("the key does not work after enabling")
 	}
-	if _, _, ok := st.VerifyPlatformToken(token); !ok {
-		t.Fatal("the token does not work after enabling")
+	if _, _, err := st.VerifyPlatformToken(token); err != nil {
+		t.Fatalf("the token does not work after enabling: %v", err)
 	}
 }
 
@@ -269,11 +269,11 @@ func TestALinkThatMeetsTheUniqueIndexIsTaken(t *testing.T) {
 	// The row another writer inserted between this link's read and its
 	// insert: written straight to the table, so LinkIdentity's own read
 	// cannot be what refuses it below.
-	first := UserIdentity{UserID: a.ID, Source: "acme_oidc", Subject: "u-1", CreatedAt: time.Now().UTC()}
+	first := UserIdentity{UserID: a.ID, TenantID: DefaultTenantID, Source: "acme_oidc", Subject: "u-1", CreatedAt: time.Now().UTC()}
 	if err := st.DB().Create(&first).Error; err != nil {
 		t.Fatal(err)
 	}
-	second := UserIdentity{UserID: b.ID, Source: "acme_oidc", Subject: "u-1", CreatedAt: time.Now().UTC()}
+	second := UserIdentity{UserID: b.ID, TenantID: DefaultTenantID, Source: "acme_oidc", Subject: "u-1", CreatedAt: time.Now().UTC()}
 	if err := identityWriteError(st.DB().Create(&second).Error); !errors.Is(err, ErrIdentityTaken) {
 		t.Fatalf("insert over the unique index = %v, want ErrIdentityTaken", err)
 	}
