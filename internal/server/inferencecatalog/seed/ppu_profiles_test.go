@@ -8,9 +8,8 @@ import "testing"
 // earlier hggc runners. The ASLLM archives themselves sit on an intranet host
 // users cannot reach, so no profile names them.
 const (
-	ppuRunnerVLLM       = "gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2"
-	ppuRunnerSGLang     = "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3"
-	ppuRunnerSGLang0523 = "swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-sglang0.5.23-r1"
+	ppuRunnerVLLM   = "gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2"
+	ppuRunnerSGLang = "gpuworks/gpuworks-runner:hggc13.0-sglang0.5.13-r3"
 )
 
 type ppuProfileExpectation struct {
@@ -96,7 +95,7 @@ func TestEmbeddedCatalogIncludesDirectPPUProfiles(t *testing.T) {
 			"fp8-sglang-ppu-no-piecewise-9a283b4a": {"sglang", ppuRunnerSGLang, "9a283b4a5efbc09ce247e0ae5b02b744739e525a", 16_326_253_296},
 		},
 		"qwen/qwen3-4b": {
-			"fp8-sglang-ppu-no-piecewise-96b30dc1": {"sglang", ppuRunnerSGLang0523, "96b30dc13593a244a5e59e84687309f53c375cfa", 5_190_052_872},
+			"fp8-sglang-ppu-no-piecewise-96b30dc1": {"sglang", ppuRunnerSGLang, "96b30dc13593a244a5e59e84687309f53c375cfa", 5_190_052_872},
 		},
 		"qwen/qwen3-vl-32b-instruct": {
 			"fp8-sglang-ppu-4bf2c2f3": {"sglang", ppuRunnerSGLang, "4bf2c2f39c37c0fede78bede4056e1f18cdf8109", 35_516_966_184},

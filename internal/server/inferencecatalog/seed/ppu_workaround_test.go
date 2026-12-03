@@ -22,12 +22,11 @@ import (
 // workaround the passing run did not use publishes an unverified runtime, and
 // dropping one publishes a rung that failed.
 type ppuWorkaroundProfile struct {
-	model          string
-	spec           string
-	flags          [][2]string
-	switches       []string
-	absentSwitches []string
-	env            map[string]string
+	model    string
+	spec     string
+	flags    [][2]string
+	switches []string
+	env      map[string]string
 }
 
 var ppuWorkaroundProfiles = []ppuWorkaroundProfile{
@@ -40,8 +39,7 @@ var ppuWorkaroundProfiles = []ppuWorkaroundProfile{
 	},
 	{
 		model: "qwen/qwen3-4b", spec: "fp8-sglang-ppu-no-piecewise-96b30dc1",
-		flags:          [][2]string{{"--cuda-graph-backend-prefill", "disabled"}},
-		absentSwitches: []string{"--disable-piecewise-cuda-graph", "--disable-cuda-graph"},
+		switches: []string{"--disable-piecewise-cuda-graph"},
 	},
 	{
 		// AWQ on PPU runs on a float16 compute dtype; the vision tower also has
@@ -85,11 +83,6 @@ func TestPPUProfilesKeepTheirEvidenceBoundArguments(t *testing.T) {
 			for _, flag := range expected.switches {
 				if !slices.Contains(spec.Args, flag) {
 					t.Errorf("%s no longer passes %s: %v", spec.Name, flag, spec.Args)
-				}
-			}
-			for _, flag := range expected.absentSwitches {
-				if slices.Contains(spec.Args, flag) {
-					t.Errorf("%s passes unexpected %s: %v", spec.Name, flag, spec.Args)
 				}
 			}
 			for key, want := range expected.env {
