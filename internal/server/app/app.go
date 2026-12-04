@@ -63,6 +63,9 @@ type App struct {
 	obs           *observability
 	ops           *opsStats // usage analytics' long-term statistics
 	recovery      *recovery.Recoverer
+	// proxyTrust is whom the public listeners trust to name a request's
+	// client; a member forwarding a request resolves its client with it.
+	proxyTrust *auth.ProxyTrust
 	// proxyAcct is proxy request accounting (see accounting.go in the proxy
 	// package).
 	proxyAcct *proxy.Accountant
@@ -109,6 +112,11 @@ type App struct {
 // New builds the server from config.
 func New(cfg Config, log *slog.Logger) (*App, error) {
 	cfg = normalizeRuntimeConfig(cfg)
+	// An entry list that cannot be used stops the server before anything
+	// is opened (ADR 0117 decision 5).
+	if _, err := cfg.proxyEntries(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -174,6 +182,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		log.Warn("invalid trusted proxy, ignored", "value", raw)
 	}
 	h.SetProxyTrust(proxies)
+	a.proxyTrust = proxies
 	modelLogoDir := filepath.Join(cfg.DataDir, "model-logos")
 	if err := os.MkdirAll(modelLogoDir, 0o755); err != nil {
 		return nil, err
@@ -247,7 +256,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		px.ObserveEngineMetrics(samples)
 	}, obs.IngestLogs)
 	h.SetLogIngestWait(obs.IngestLogsWait)
-	h.SetBenchmarkDetailSink(newAgentBenchmarkDetailSink(filepath.Join(cfg.DataDir, "benchmark-artifacts"), st).Handle)
+	h.SetBenchmarkDetailSink(newAgentBenchmarkDetailSink(filepath.Join(cfg.DataDir, "benchmark-artifacts"), st, log))
 
 	// Proxy request accounting (plan-9-18-monitor-center.md §4.3): counts
 	// completed /v1 requests per deployment+class and flushes to tsdb every
@@ -262,7 +271,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	ai := newAIService(st, obs, box, h.Online)
 	ai.log = log
 	ai.readPrivateHosts = readPrivateHosts
-	health := healthcheck.New(healthSource{store: st}, healthSender{proxy: px})
+	health := healthcheck.New(healthSource{store: st}, healthSender{proxy: px}, healthSender{proxy: px})
 	// The deployment and instance lists, the dashboard, the monitor and the
 	// batches' model list share one snapshot of every deployment and instance.
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
@@ -423,7 +432,7 @@ func (a *App) Run(ctx context.Context) error {
 	// Bind before starting any background loops. This makes a failed bind a
 	// synchronous startup error and, for Addr :0, publishes the real port before
 	// the first agent is started by an in-process harness.
-	lns, err := listenAll(a.cfg.bindings())
+	lns, err := a.listenPublic()
 	if err != nil {
 		return err
 	}

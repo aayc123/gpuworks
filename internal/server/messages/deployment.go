@@ -59,8 +59,14 @@ const (
 	ErrorFieldInvalid = "FIELD_INVALID"
 	// ErrorEngineInvalid answers an engine the registry does not know.
 	ErrorEngineInvalid = "ENGINE_INVALID"
-	// ErrorExtraArgsInvalid answers extra-args text the parser cannot read.
+	// ErrorExtraArgsInvalid answers extra-args text the parser cannot read:
+	// params reason (deploy.ArgvTextReason) and detail, the English
+	// fallback. A command box's text the parser cannot read is
+	// ErrorFieldInvalid with the same reason.
 	ErrorExtraArgsInvalid = "EXTRA_ARGS_INVALID"
+	// ErrorContainerEnvSetAndUnset answers a variable declared in both env
+	// and env_unset in a deployment request. Param: key.
+	ErrorContainerEnvSetAndUnset = "CONTAINER_ENV_SET_AND_UNSET"
 	// ErrorMountContainerPath and ErrorMountHostPath answer extra-mount rows
 	// whose path is not an absolute non-root directory; ErrorMountTargetNested
 	// answers two mount targets that contain each other.

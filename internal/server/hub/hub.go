@@ -53,7 +53,7 @@ type Hub struct {
 	onMetrics         func(nodeUUID string, samples []proto.MetricSample)
 	onLogs            func(nodeUUID string, lines []proto.LogLine)
 	onLogsWait        func(ctx context.Context, nodeUUID string, lines []proto.LogLine) error // telemetry.go
-	onBenchmarkDetail func(nodeUUID string, status proto.BenchmarkStatus)
+	onBenchmarkDetail BenchmarkDetailSink
 	// onCardChecks and onNodeGone: card_checks.go.
 	onCardChecks func(nodeUUID string, nodeID uint, at time.Time, gpus []proto.GPUInfo)
 	onNodeGone   func(nodeUUID string)
@@ -81,6 +81,7 @@ type Hub struct {
 	sessions         map[string]*Session             // keyed by node UUID
 	duplicates       duplicateAgents                 // agent processes trading a node (duplicate_agents.go)
 	replaced         map[string]string               // node UUID to the session identity last replaced (relay_replaced.go)
+	retiring         retiringLanes                   // data lanes retiring, by node (lane_retiring.go)
 	imageWatches     map[[2]uint]map[string]struct{} // active image/node watchers, owned by transfer id
 	rejectMu         sync.Mutex
 	rejects          []RejectEvent
@@ -137,13 +138,6 @@ func (h *Hub) SetUsageCounters(c *usagereport.Counters) { h.usage = c }
 func (h *Hub) SetSinks(onMetrics func(string, []proto.MetricSample), onLogs func(string, []proto.LogLine)) {
 	h.onMetrics = onMetrics
 	h.onLogs = onLogs
-}
-
-// SetBenchmarkDetailSink wires bounded gzip JSONL chunks from agent-origin
-// benchmark runs into the server artifact store. The callback runs on the
-// session reader goroutine and must do only bounded I/O.
-func (h *Hub) SetBenchmarkDetailSink(fn func(string, proto.BenchmarkStatus)) {
-	h.onBenchmarkDetail = fn
 }
 
 // New builds a Hub.
@@ -234,20 +228,16 @@ func (h *Hub) RecentRejects() []RejectEvent {
 // Without one XFF is ignored, so a direct client cannot spoof LastRemoteAddr.
 func (h *Hub) SetProxyTrust(p *auth.ProxyTrust) { h.proxies = p }
 
-// agentRemote is where an agent connected from: the peer, or behind a trusted
-// proxy the last X-Forwarded-For hop that is not itself a listed proxy.
+// agentRemote is where an agent connected from: the client as every other
+// part of the server names it (auth.ProxyTrust.ClientAddr), with the peer's
+// port while that client is the peer itself.
 func (h *Hub) agentRemote(r *http.Request) string {
-	if !h.proxies.Peer(r) {
+	client := h.proxies.ClientAddr(r)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if ip := net.ParseIP(host); client == "unknown" || (err == nil && ip != nil && ip.String() == client) {
 		return r.RemoteAddr
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		forwarded := strings.TrimSpace(parts[i])
-		if net.ParseIP(forwarded) != nil && !h.proxies.Listed(forwarded) {
-			return forwarded
-		}
-	}
-	return r.RemoteAddr
+	return client
 }
 
 // SessionCount returns the number of live agent sessions (for /healthz, tests).
@@ -447,7 +437,7 @@ func (h *Hub) acceptYamuxServerAs(netConn net.Conn, lane, sessionID string, remo
 			id, genErr = newSessionID()
 		}
 		if genErr != nil {
-			_ = ysess.Close()
+			sess.End(endHandshakeFailed)
 			return nil, nil, genErr
 		}
 		sess.sessionID = id
@@ -457,17 +447,15 @@ func (h *Hub) acceptYamuxServerAs(netConn net.Conn, lane, sessionID string, remo
 		// go-yamux does not flush queued frames on Close; give the agent a
 		// chance to read the reject/smoke reply written during handshake.
 		sess.flushCtrlBeforeClose()
-		sess.markClosed() // a lane already attached ends with it (watchData)
+		sess.End(endHandshakeFailed)
 		h.deregister(sess)
-		_ = ysess.Close()
 		return nil, nil, err
 	}
-	// Every ctrl teardown passes here or through the read loop; both mark
-	// the session closed, which ends its data lane (watchData).
+	// Every ctrl teardown passes here or through the read loop; both end the
+	// session (End), which ends its data lane.
 	cleanup := func() {
-		sess.markClosed()
+		sess.End(retireSessionClosed)
 		h.deregister(sess)
-		_ = ysess.Close()
 		_ = netConn.Close()
 	}
 	return sess, cleanup, nil
@@ -488,7 +476,7 @@ func (h *Hub) serveSession(sess *Session, cleanup func(), remote string) {
 		}
 	})
 	sess.ctrlLoop() // blocks until the stream closes
-	h.log.Info("agent disconnected", "node", sess.NodeUUID)
+	h.log.Info("agent disconnected", "node", sess.NodeUUID, "reason", sess.endedFor())
 }
 
 // register places the session in the table, replacing any prior one.
@@ -502,9 +490,6 @@ func (h *Hub) register(s *Session) {
 	}
 	h.mu.Lock()
 	old := h.sessions[s.NodeUUID]
-	if old != nil {
-		old.closeRetiringData(retireSessionReplaced) // lane_retire.go
-	}
 	h.sessions[s.NodeUUID] = s
 	h.noteReplacedLocked(s, old)
 	duplicate, flagged := h.duplicates.observe(s, old, h.now()) // under h.mu: in replacement order
@@ -515,6 +500,7 @@ func (h *Hub) register(s *Session) {
 		h.logDuplicateAgents(s, duplicate)
 	}
 	if old != nil {
+		old.End(retireSessionReplaced) // outside h.mu; its cleanup then writes nothing
 		// A report write the old session validated under applyCurrent lands
 		// before anything this session reports (session_reports.go), and
 		// before the copy observations it may have recorded are dropped.
@@ -556,7 +542,13 @@ func (h *Hub) deregister(s *Session) {
 		s.fenceReports()
 		h.copies.ForgetNode(s.nodeID)
 		h.retries.ForgetNode(s.nodeID)
-		_ = h.store.SetNodeState(s.NodeUUID, store.NodeStateOffline)
+		reason := s.endedFor()
+		if !endPolicies[reason].keepNode {
+			_ = h.store.SetNodeState(s.NodeUUID, store.NodeStateOffline)
+		}
+		if reason == retireLeaderChanged && h.onBenchmarkDetail != nil {
+			h.onBenchmarkDetail.NodeLeft(s.NodeUUID)
+		}
 		if h.onNodeGone != nil {
 			h.onNodeGone(s.NodeUUID)
 		}

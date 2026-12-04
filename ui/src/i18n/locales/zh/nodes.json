@@ -98,6 +98,7 @@
     "running": "有的部署仍在运行或清理，请先停止或删除。",
     "row": "{{state}} · 实例：{{count}}",
     "deleteWith": "删除节点及这 {{count}} 个部署",
+    "agentUninstalled": "agent 已卸载，节点会一直离线；再次删除只移除管理记录。",
     "state": {
       "active": "运行中",
       "stopped": "已停止",
@@ -195,6 +196,11 @@
   },
   "rejects": {
     "summary": "{{count}} 个 Agent 的节点凭据与本服务端不一致，无法接入",
+    "line": "{{hosts}} · 最近 {{last}}",
+    "hostSeparator": "、",
+    "hostsMore": "{{hosts}} 等 {{count}} 台",
+    "howTo": "查看处理方法",
+    "ignore": "忽略本次提示",
     "causeHelp": "常见原因：节点移除或重新添加后，旧 Agent 仍在运行；主机上另一个状态目录里还有 Agent；服务端恢复过备份。只列最近 30 分钟内的连接。",
     "source": "{{host}} · 凭据 {{prefix}}… · {{count}} 次 · 首次 {{first}} · 最近 {{last}}",
     "more": "另有 {{count}} 个未显示",

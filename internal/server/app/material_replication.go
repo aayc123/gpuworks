@@ -216,14 +216,14 @@ func materialInstallationDue(now, lastInstall time.Time, interval time.Duration,
 
 func materialSenderMembers(ctx context.Context, st *store.Store, bundle *enrollmentBundle) (uint64, string, store.ClusterIdentity, []store.ClusterTransportMember, error) {
 	var expected store.ClusterIdentity
-	if st == nil || bundle == nil || bundle.tls == nil || len(bundle.tls.Certificates) != 1 || bundle.trust == nil {
+	if st == nil || bundle == nil || !bundle.hasCertificate() || bundle.trust == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a local member identity")
 	}
 	route, ok := st.ClusterSessionRoute()
 	if !ok {
 		return 0, "", expected, nil, errors.New("material replication requires the local live member")
 	}
-	leaf := bundle.tls.Certificates[0].Leaf
+	leaf := bundle.leaf()
 	if leaf == nil {
 		return 0, "", expected, nil, errors.New("material replication requires a parsed local certificate")
 	}
@@ -409,21 +409,20 @@ func probePublishedMaterialManifest(ctx context.Context, st *store.Store, bundle
 	if pointer.ClusterID != expected.ClusterID || pointer.SourceKey != sourceKey || !validMaterialDigest(pointer.Digest) || pointer.Bytes <= 0 {
 		return errors.New("published material manifest differs from current sender")
 	}
-	for _, member := range members {
-		if member.ID == sourceID {
-			continue
-		}
+	// A partitioned or pending member must not close this member, nor hide
+	// another member's verdict; the full run that follows handles it.
+	if err := confirmMaterialMembers(ctx, st, pointer, sourceID, members, materialActionVerify, func(member store.ClusterTransportMember) error {
 		client, err := memberMaterialClient(bundle, member.EnrollmentOrigin, member.KeyFingerprint)
 		if err != nil {
 			return err
 		}
-		err = confirmRemoteMaterialManifest(ctx, client, member.EnrollmentOrigin, pointer.Digest, sourceID, member.ID)
-		client.CloseIdleConnections()
-		if err != nil {
-			// A partitioned member's refusal must not close this member; the
-			// full run that follows skips it like any unavailable peer.
-			return fmt.Errorf("probe material member %d: %w", member.ID, explainMemberReachability(ctx, err, member.Address))
+		defer client.CloseIdleConnections()
+		if err := confirmRemoteMaterialManifest(ctx, client, member.EnrollmentOrigin, pointer.Digest, sourceID, member.ID); err != nil {
+			return fmt.Errorf("probe material member %d: %w", member.ID, err)
 		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	_, current, err := st.GrantClusterMembership(ctx, expected, sourceKey)
 	if err != nil {
@@ -480,6 +479,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 				sameMembers := slices.Equal(lastObservedMembers, members)
 				if lastFull.IsZero() && lastInstalledDigest == "" {
 					pointer, restartErr := checkMaterialReplicationRestart(workCtx, a.cfg.DataDir, a.store, bundle, sourceID, sourceKey, expected, members)
+					a.logMaterialMembersPending(restartErr)
 					var canceled bool
 					startupRejected, canceled = a.materialStartupFailure(workCtx, restartErr)
 					if canceled {
@@ -551,6 +551,7 @@ func (a *App) runMaterialReplication(ctx context.Context, interval time.Duration
 					err = fullRun()
 				case probe:
 					err = probePublishedMaterialManifest(workCtx, a.store, bundle, sourceID, sourceKey, expected, members)
+					a.logMaterialMembersPending(err)
 					if err != nil {
 						if materialReplicationFailureInvalidates(err) {
 							a.invalidateCandidateMaterialEligibility(closeMaterialProbe)
