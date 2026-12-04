@@ -145,8 +145,9 @@ func TestTemplateUsageExampleWireShapes(t *testing.T) {
 }
 
 // The Playground builds its example from the operations stored on the model:
-// one that declares the requirement gets the multimodal message, and one
-// stored before the field existed keeps the text-only message.
+// one that declares the requirement gets the multimodal message, one that
+// declares its example content gets those parts as written, and one stored
+// before either field existed keeps the text-only message.
 func TestPlaygroundCatalogExampleFollowsTheStoredInlineImageRequirement(t *testing.T) {
 	st, err := store.Open("file:playground_inline_image_test?mode=memory&cache=shared", bus.New())
 	if err != nil {
@@ -156,6 +157,7 @@ func TestPlaygroundCatalogExampleFollowsTheStoredInlineImageRequirement(t *testi
 	for index, item := range []struct{ served, operations string }{
 		{"vision-required", `[{"type":"openai.chat","endpoint":"/v1/chat/completions","mode":"stream","request_encoding":"json","inputs":[],"requires_inline_image":true}]`},
 		{"vision-optional", `[{"type":"openai.chat","endpoint":"/v1/chat/completions","mode":"stream","request_encoding":"json","inputs":[]}]`},
+		{"content-parts", `[{"type":"openai.chat","endpoint":"/v1/chat/completions","mode":"stream","request_encoding":"json","inputs":[],"example_content":[{"type":"text","source_lang_code":"en","target_lang_code":"zh","text":"Hello"}]}]`},
 	} {
 		model, err := st.UpsertModel(&store.Model{Source: "huggingface", SourceID: "acme/" + item.served, Revision: "main", Name: item.served, Operations: item.operations, InputModalities: `["text","image"]`})
 		if err != nil {
@@ -203,12 +205,16 @@ func TestPlaygroundCatalogExampleFollowsTheStoredInlineImageRequirement(t *testi
 			if string(content) != `"Hello"` {
 				t.Fatalf("an operation stored without the requirement sends %s", content)
 			}
+		case "content-parts":
+			if string(content) != translationExampleContent {
+				t.Fatalf("an operation stored with its example content sends %s, want %s", content, translationExampleContent)
+			}
 		default:
 			t.Fatalf("unexpected model %q", model.ID)
 		}
 		seen[model.ID] = true
 	}
-	if len(seen) != 2 {
+	if len(seen) != 3 {
 		t.Fatalf("models on the wire = %v", seen)
 	}
 }

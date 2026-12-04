@@ -147,10 +147,15 @@ func BuildExample(operation Operation, model string) (Example, error) {
 // covers the 14x2 and the 16x2 patch layouts.
 const exampleImagePNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR42u3NsQkAAAjAsP7/tF7hIASyp6lTCQQCgUAgEAgEgi/BAjLD/C5w/SM9AAAAAElFTkSuQmCC"
 
-// chatExampleContent is the user message of the chat example: plain text, or,
-// for an operation that requires an inline image, the OpenAI multimodal form
-// of one text part followed by one image_url part holding a data URL.
+// chatExampleContent is the user message of the chat example: the content
+// parts the operation declares as its example, each with the fields it
+// states and no other; else plain text, or, for an operation that requires
+// an inline image, the OpenAI multimodal form of one text part followed by
+// one image_url part holding a data URL.
 func chatExampleContent(operation Operation) any {
+	if len(operation.ExampleContent) > 0 {
+		return operation.ExampleContent
+	}
 	if !operation.RequiresInlineImage {
 		return exampleText(operation, ChatExampleInput, "Hello")
 	}

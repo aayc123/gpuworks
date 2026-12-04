@@ -620,6 +620,18 @@ api:
 
 `requires_inline_image: true` 只能用在 `openai.chat` 上，声明这个服务只回答带一张内联图片的消息：图片必须是 OpenAI `image_url` 内容块里的 `data:image/...;base64,...`，纯文本消息和远程图片 URL 都会被拒绝。海光 callable 档的 `vision_remote_adapter` 就是这样：纯文本报 `vision request requires one inline image_url`，远程 URL 报 `vision adapter accepts only inline base64 image_url data URLs`。声明后，模板页「调用方法」的 curl / Python 示例把 `content` 写成标准的多模态形式：一段文本加一张可以直接解码的 32×32 PNG（部分图像处理器拒绝边长小于一个合并 patch 的图片，所以不用 1×1）。它只影响示例，从不改写实际请求；能接受纯文本的视觉模型（如 vLLM 档）不要声明。
 
+`example_content` 只能用在 `openai.chat` 上，把示例里用户消息的 `content` 整个写成一组文本内容块，给聊天模板要读内容块上其他字段的模型用，这些字段一段文本带不了。TranslateGemma 就是这样：它的模板只接受恰好一个内容块，并读其中的 `source_lang_code` 和 `target_lang_code`，所以 `content` 是字符串、或文本块缺这两个语言代码时，vLLM 回 400。它的模板声明一个英译中的示例：
+
+```yaml
+example_content:
+- type: text
+  source_lang_code: en
+  target_lang_code: zh
+  text: Hello
+```
+
+声明后，模板页「调用方法」的请求体、curl 和 Python 示例把这些内容块作为 `content` 发送，每块只带它声明的字段。每个内容块的 `type` 只能是 `text`，`text` 不能为空并按原样保留；`source_lang_code` 和 `target_lang_code` 要么都写、要么都不写；其他键不接受。它与 `example_input.message`、`requires_inline_image` 说的是同一段内容，三者只能声明一个。它只影响示例，从不改写实际请求，试验场对话页的输入框也不从它开始。
+
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
 `input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
 操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。

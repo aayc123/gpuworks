@@ -49,6 +49,31 @@ type Operation struct {
 	// example, which then sends a text part and one decodable picture
 	// (chatExampleContent); requests are never changed by it.
 	RequiresInlineImage bool `yaml:"requires_inline_image,omitempty" json:"requires_inline_image,omitempty"`
+	// ExampleContent is the content of the user message of the chat example,
+	// written out as the list of text content parts the service takes, for a
+	// model whose chat template reads fields of a part that a text cannot
+	// carry. TranslateGemma is one: its template takes a single text part
+	// that names source_lang_code and target_lang_code, and answers 400 to a
+	// string. Only openai.chat takes it, and not together with
+	// example_input.message or requires_inline_image, which state the same
+	// content. It only shapes the generated usage example
+	// (chatExampleContent); requests are never changed by it.
+	ExampleContent []ExampleContentPart `yaml:"example_content,omitempty" json:"example_content,omitempty"`
+}
+
+// ExampleContentPart is one content part of a declared chat example: a text
+// part, with the language codes a translation model's chat template reads
+// from it. Its fields are named rather than an open map, so a part reads the
+// same in the catalog, in a stored contract and in an API response, and a
+// misspelt key is refused where the catalog is read.
+type ExampleContentPart struct {
+	// Type is the part's type; text is the only one a part declares.
+	Type string `yaml:"type" json:"type"`
+	Text string `yaml:"text" json:"text"`
+	// SourceLangCode and TargetLangCode name the languages a translation is
+	// made between (en, zh, zh-TW). A part names both or neither.
+	SourceLangCode string `yaml:"source_lang_code,omitempty" json:"source_lang_code,omitempty"`
+	TargetLangCode string `yaml:"target_lang_code,omitempty" json:"target_lang_code,omitempty"`
 }
 
 // ReferenceImageLimit is how many reference images a request of this operation

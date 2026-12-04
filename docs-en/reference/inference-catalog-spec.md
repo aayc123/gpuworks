@@ -618,6 +618,18 @@ Playground merges `request_defaults` per page ([ADR 0015](../adr/0015-playground
 
 `requires_inline_image: true` is valid only on `openai.chat` and declares that the service answers only a message that carries one inline image: the image must be a `data:image/...;base64,...` URL in an OpenAI `image_url` content part, and both a text-only message and a remote image URL are refused. The `vision_remote_adapter` of the Hygon callable tier is such a service: it answers `vision request requires one inline image_url` to text alone and `vision adapter accepts only inline base64 image_url data URLs` to a remote URL. Once declared, the curl / Python examples under "Usage" on the template page write `content` in the standard multimodal form: a text part plus a 32×32 PNG that decodes as is (some image processors refuse an image with a side shorter than one merged patch, so it is not 1×1). It only affects examples and never rewrites actual requests; do not declare it for a vision model that also accepts text alone (such as a vLLM tier).
 
+`example_content` is valid only on `openai.chat` and writes the whole `content` of the example's user message as a list of text content parts, for a model whose chat template reads other fields of a content part, which a text cannot carry. TranslateGemma is such a model: its template takes exactly one content part and reads its `source_lang_code` and `target_lang_code`, so vLLM answers 400 when `content` is a string or the text part lacks the two language codes. Its templates declare an English to Chinese example:
+
+```yaml
+example_content:
+- type: text
+  source_lang_code: en
+  target_lang_code: zh
+  text: Hello
+```
+
+Once declared, the request body, the curl example and the Python example under "Usage" on the template page send these content parts as `content`, each with only the fields it declares. The `type` of a content part must be `text`; its `text` must be nonempty and is kept as written; `source_lang_code` and `target_lang_code` are declared together or not at all; no other key is accepted. It states the same content as `example_input.message` and `requires_inline_image`, so only one of the three may be declared. It only affects examples and never rewrites actual requests, and the input box of the Playground chat page does not start from it.
+
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
 `input_modalities`) are written to the model as its initial operations. The deployment page, Playground, and its proxy read only the operations
 on the model. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
@@ -852,7 +864,7 @@ Warnings do not block import. A successful import response includes the same `wa
 <!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 <!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
-<!-- translation-source-sha256: 0816d7f6846e7b130fa743f6e628cf9bd6305b04c41ba1f20b7e584f6f6767d0 ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 0d221dd9a2cf4d546e71db967a4cda19c301e7e93de1bb98ea5fc37dca916ca9 ## api: External HTTP Contract -->
 <!-- translation-source-sha256: 4070ee0770711185358f42c24fdc671a935929a1849ef47543173cae553e89a3 ### api.tokenizer_ref: Independent Tokenizer Source -->
 <!-- translation-source-sha256: 7a250e5a02165b91282a0bc517187d409ca0a3991ff66ccde34262b5bda86067 ### api.metrics: Engine Metric Mapping -->
 <!-- translation-source-sha256: c43a7f1c915e00849d832b88aa1423056a03dc492634a4d24793ca3c94807e8d ### api.request_stats: Per-Request Statistics in Responses -->
