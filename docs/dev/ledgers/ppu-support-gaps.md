@@ -181,3 +181,4 @@ engine 列是研究账本里的引擎标签，与上表的镜像一一对应。
 - `nvidia/nemotron-3.5-asr-streaming-0.6b`：研究账本为 `transformers-native`；需要从原始运行记录补齐 callable/native entrypoint、运行时资产、API contract 和镜像 digest 后才能转成正式 gpuworks spec。
 - `zai-org/GLM-ASR-Nano-2512`：研究账本为 `transformers-native`；需要从原始运行记录补齐 callable/native entrypoint、运行时资产、API contract 和镜像 digest 后才能转成正式 gpuworks spec。
 - `zai-org/GLM-TTS`：研究账本为 `asllm-2.0.0-vllm-omni`；需要从原始运行记录补齐 callable/native entrypoint、运行时资产、API contract 和镜像 digest 后才能转成正式 gpuworks spec。
+- `google/translategemma-27b-it`（PPU profile `bf16-vllm-ppu-7d10f0b7`）：启动参数补了 `--chat-template-content-format openai`，与同模型的 NVIDIA profile 和 `google/translategemma-4b-it` 的 PPU profile 一致。不带它时，vLLM 把该模型的 chat template 判为 `string` 内容格式，模板示例和其它任何请求都返回 400；带上后模板示例返回译文。两种结果都是用同一份权重在 NVIDIA 的 vLLM 0.30 和 0.34 runner 上实测的，PPU 真机上没有跑过；需要在 PPU 真机上用 profile 钉的 `hggc13.0-vllm0.23.0-r2` 部署，并按模板示例发一次请求。

@@ -27,7 +27,7 @@ specs:
         revision: 749380b7771ca7417933a6dd8fa3d3b54c673180
   weight_bytes: 54864980440
   gpus: {vendor: ppu, name: '(?:PPU[ _-]?(?:ZW810E|M890)|Beethoven)'}
-  args: [--trust-remote-code, --skip-mm-profiling]
+  args: [--trust-remote-code, --skip-mm-profiling, --chat-template-content-format, openai]
   api:
     health_endpoint: /health
     operations: [{type: openai.chat, endpoint: /v1/chat/completions, mode: stream, example_content: [{type: text, source_lang_code: en, target_lang_code: zh, text: Hello}]}]
