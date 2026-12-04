@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/chipmatch"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
@@ -46,19 +47,18 @@ func (a *apiHandlers) listInferenceTemplates(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	etag := inferenceTemplateETag(filtered, r.URL.RawQuery)
+	page, states, err := a.inferenceTemplatePage(filtered, query)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	etag := inferenceTemplateETag(filtered, r.URL.RawQuery, states)
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("ETag", etag)
-	writeJSON(w, http.StatusOK, pageOf(filtered, query, func(page []store.InferenceModel) []dto.InferenceTemplate {
-		items := make([]dto.InferenceTemplate, 0, len(page))
-		for _, model := range page {
-			items = append(items, inferenceTemplateView(model))
-		}
-		return items
-	}))
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (a *apiHandlers) listInferenceTemplateIndex(w http.ResponseWriter, r *http.Request) {
@@ -179,7 +179,7 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	view := dto.InferenceTemplateDetail{
 		InferenceTemplate: inferenceTemplateView(*model),
-		CanDelete:         model.Source == "user" && canRequestAdminWrite(r),
+		CanDelete:         model.Source == "user" && canRequest(r, auth.ActionTemplatesManage),
 	}
 	detected, err := a.d.Store.ListDistinctDetectedGPUs()
 	if err != nil {

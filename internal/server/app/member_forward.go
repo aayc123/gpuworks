@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/cluster"
-	"gpuworks.ai/gpuworks/internal/server/hub"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -44,9 +44,8 @@ const (
 	memberLeaderObserveTimeout  = 2 * time.Second
 	memberLeaderFresh           = 3 * time.Second
 	// A forwarded request carries the client's address and whether it
-	// arrived over TLS, so the leader sees the request as the member did.
-	// Both headers exist only on the member route: a member strips them from
-	// what a client sends before it serves or forwards the request.
+	// arrived over TLS, so the leader sees the request as the member did,
+	// with the client the member resolved (member_forward_client.go).
 	memberForwardRemoteHeader = "X-Gpuworks-Member-Remote-Addr"
 	memberForwardTLSHeader    = "X-Gpuworks-Member-Client-Tls"
 	// A relayed agent session names the session identity its agent already
@@ -74,6 +73,9 @@ type memberForward struct {
 	// agents keeps agent connections this member accepted attached to the
 	// member that leads; nil serves them like any other request.
 	agents *memberAgentRelay
+	// trust resolves the client of a request this member forwards, as its
+	// public listener's business chain would; nil names the socket peer.
+	trust *auth.ProxyTrust
 
 	mu        sync.Mutex
 	id        uint64
@@ -247,23 +249,34 @@ func (f *memberForward) serveForwarded(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "member is not admitted", http.StatusForbidden)
 		return
 	}
-	// A member-only path is for the member's own requests, which never carry
-	// a client's address; a forwarded client request always does (the
-	// proxy's Rewrite sets it). Refuse it here as well, whatever the
+	// The two kinds of call are authorized apart (member_route_call.go). A
+	// forwarded client request always carries the client's address (the
+	// proxy's Rewrite and the relay set it); a member's own call never does.
+	// A forwarded request reaches only what a public listener serves, and a
+	// member's own call reaches only the member-only paths, whatever the
 	// forwarding member's public listener let through.
-	if memberRoutePath(r) && r.Header.Get(memberForwardRemoteHeader) != "" {
+	kind := memberCallOwn
+	if r.Header.Get(memberForwardRemoteHeader) != "" {
+		kind = memberCallForwarded
+	}
+	if (kind == memberCallForwarded) == memberRoutePath(r) {
 		http.NotFound(w, r)
 		return
 	}
-	// A question to a module is answered here, by whichever member it
-	// reaches (member_ask.go).
-	if strings.HasPrefix(r.URL.Path, memberAskPrefix) {
-		f.serveAsk(w, r)
-		return
-	}
-	// The probe of the route is answered by the member it reaches.
-	if r.URL.Path == memberReachPath {
-		f.serveReach(w, r)
+	r = r.WithContext(withMemberCall(r.Context(), kind))
+	if kind == memberCallOwn {
+		// A question to a module is answered here, by whichever member it
+		// reaches (member_ask.go).
+		if strings.HasPrefix(r.URL.Path, memberAskPrefix) {
+			f.serveAsk(w, r)
+			return
+		}
+		// The probe of the route is answered by the member it reaches.
+		if r.URL.Path == memberReachPath {
+			f.serveReach(w, r)
+			return
+		}
+		http.NotFound(w, r)
 		return
 	}
 	// A member forwards to the leader it observed. One that is no longer the
@@ -276,26 +289,11 @@ func (f *memberForward) serveForwarded(w http.ResponseWriter, r *http.Request) {
 		f.refusals.refuse(w, r, refusalNotTheLeader)
 		return
 	}
-	remote := r.Header.Get(memberForwardRemoteHeader)
-	if _, _, err := net.SplitHostPort(remote); err != nil {
-		http.Error(w, "forwarded request names no client address", http.StatusBadRequest)
+	served, err := forwardedRequest(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	served := r.Clone(r.Context())
-	served.RemoteAddr = remote
-	if r.Header.Get(memberForwardTLSHeader) == "" {
-		served.TLS = nil
-	} else {
-		// The client's own TLS state stays with the member that accepted it;
-		// the leader only needs to know the request arrived over TLS.
-		served.TLS = &tls.ConnectionState{HandshakeComplete: true}
-	}
-	if id := r.Header.Get(memberForwardSessionHeader); id != "" {
-		served = served.WithContext(hub.WithRelayedSessionID(served.Context(), id))
-	}
-	served.Header.Del(memberForwardRemoteHeader)
-	served.Header.Del(memberForwardTLSHeader)
-	served.Header.Del(memberForwardSessionHeader)
 	local.ServeHTTP(w, served)
 }
 
@@ -304,9 +302,7 @@ func (f *memberForward) serveForwarded(w http.ResponseWriter, r *http.Request) {
 func (f *memberForward) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only a member may say who the client is.
-		r.Header.Del(memberForwardRemoteHeader)
-		r.Header.Del(memberForwardTLSHeader)
-		r.Header.Del(memberForwardSessionHeader)
+		stripMemberForwardHeaders(r.Header)
 		if memberRoutePath(r) {
 			// Only the member route answers these; forwarding one would let
 			// a client reach the leader's route as this member.
@@ -504,12 +500,9 @@ func (f *memberForward) proxyTo(member uint64) *httputil.ReverseProxy {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			// The leader must see the request the client sent: its Host
-			// decides the origin check and the links the server writes.
+			// decides the links the server writes.
 			pr.Out.Host = pr.In.Host
-			pr.Out.Header.Set(memberForwardRemoteHeader, pr.In.RemoteAddr)
-			if pr.In.TLS != nil {
-				pr.Out.Header.Set(memberForwardTLSHeader, "1")
-			}
+			setForwardedClient(pr.Out.Header, pr.In, f.trust)
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if f.log != nil && r.Context().Err() == nil {

@@ -113,6 +113,7 @@
       "yieldOk": "让位唤醒",
       "yieldCancel": "取消",
       "theOccupants": "占用者",
+      "hintWaitOnly": "等位会先唤醒放得下的副本，其余在 GPU 腾出空间后自动唤醒（{{limit}}后放弃）。",
       "hint": "等位会先唤醒放得下的副本，其余在 GPU 腾出空间后自动唤醒（{{limit}}后放弃）。让位唤醒会先让占用者休眠；占用者无法休眠时不做任何改动。",
       "heldOutside": "平台外的进程占用着 GPU"
     },
@@ -316,6 +317,7 @@
       },
       "roleSummary": "{{role}} · TP {{tp}} · 就绪 {{ready}}/{{desired}}",
       "roleAsleep": "{{count}} 个休眠",
+      "placementWait": "{{role}} 副本 {{index}} 正在等待放置",
       "scale": {
         "action": "调整角色实例",
         "title": "调整 PD 角色实例",
@@ -453,6 +455,7 @@
       "INSTANCE_STATE_CHANGED": "状态已变更为{{state}}",
       "INSTANCE_STATUS_UPDATED": "状态上报为{{state}}",
       "INSTANCE_SLEEP_RESULT": "休眠转换{{result}}（L{{level}}）",
+      "INSTANCE_EARLIER_ATTEMPT_ENDED": "更早的容器（{{container}}）已结束，状态为{{state}}；本实例运行的是更新的容器",
       "PD_HANDOFF_VERIFIED": "KV 交接已验证：经 {{transport}} 传输 {{bytes}}",
       "PD_HANDOFF_NOT_RDMA": "KV 交接没有走 RDMA：传输了 {{bytes}}，RDMA 端口只统计到 {{rdmaBytes}}",
       "PD_HANDOFF_FAILED": "KV 交接失败（{{reason}}）",
@@ -1165,5 +1168,10 @@
     "unavailable": "暂时无法获取进度",
     "transferred": "已传输 {{size}}",
     "reload": "重新获取"
+  },
+  "wakeRefusalError": {
+    "listSeparator": "、",
+    "sleepers": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。休眠中的部署 {{sleepers}} 仍占着这张卡的部分显存，停止它们可以释放。",
+    "unknown": "节点 {{node}} 的 GPU {{gpu_indexes}} 无法容纳休眠实例唤醒，缺少 {{shortfall_gib}} GiB。"
   }
 }

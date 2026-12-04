@@ -177,6 +177,7 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"vram_limit_gib":       req.VRAMLimitGiB != 0 && gibBytes(req.VRAMLimitGiB) != gibBytes(was.VRAMLimitGiB),
 		"partition_backend":    req.PartitionBackend != "" && req.PartitionBackend != was.PartitionBackend,
 		"placement":            req.Placement != nil && !sameJSON(req.Placement, was.Placement),
+		"placement.units":      deployment.UnitsChanged(was.Placement, req.Placement),
 	}
 	for _, field := range draft.Locked {
 		if differs[field] {
@@ -217,14 +218,24 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	internal := func(err error) (*store.Deployment, map[string][]string, int, error) {
 		return nil, nil, http.StatusInternalServerError, err
 	}
+	if err := deployment.ValidateEditYieldPolicy(req.YieldPolicy, "deployment.yield_policy"); err != nil {
+		return bad(err)
+	}
 	next := *dep
 	// The deployment's shape and vendor are not the edit's: an unstated
 	// field reads as the deployment's own.
 	req.NNodes, req.TargetVendor = max(dep.NNodes, 1), planning.RequirementVendor(reqs)
+	// A new image under automatic placement is its vendor's (ADR 0019,
+	// 2026-12-04 amendment): another vendor's is refused, and a deployment
+	// that stored no vendor takes the image's.
+	settledReqs, err := a.deployments().SettleEditedImageVendor(req, dep, reqs)
+	if err != nil {
+		return nil, nil, useCaseStatus(err), err
+	}
 	if shape != deploymentShapeSingle {
 		req.Replicas = max(dep.Replicas, 1)
 	}
-	if err := deployment.ValidateReplicaShape(req); err != nil {
+	if err := deployment.ValidateEditedReplicaShape(req, dep); err != nil {
 		return bad(err)
 	}
 	if err := deployment.ValidateStartTimeout(req); err != nil {
@@ -244,7 +255,10 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err != nil {
 		return internal(err)
 	}
-	nextReqs := reqs
+	// A single-node deployment's requirements are read from the request
+	// below; a multi-node or PD one keeps its own, with the vendor a new
+	// image settled.
+	nextReqs := settledReqs
 	node, _ := a.d.Store.NodeWithGPUs(nodeUUIDOf(a.d.Store, dep.NodeID))
 	if shape == deploymentShapeSingle {
 		if deployment.IsAutomaticPlacement(req) {
@@ -299,16 +313,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	}
 	extra, err := deploy.ParseArgsText(req.ExtraArgs)
 	if err != nil {
-		return bad(wrapProductError(ErrorExtraArgsInvalid, "extra_args cannot be parsed", map[string]any{"detail": err.Error()}, err))
+		return bad(wrapProductError(ErrorExtraArgsInvalid, "extra_args cannot be parsed", deploy.ArgvTextParams(err), err))
 	}
 	if err := deploy.ValidateExtraArgsJSON(extra); err != nil {
-		return bad(err)
-	}
-	edited, removed, err := deploy.EditedParams(engine.Name(), base, req.QuickParams, req.QuickParamsUnset)
-	if err != nil {
-		return bad(err)
-	}
-	if err := deployment.ValidateRequestedLaunchConfig(engine.Name(), &dto.DeployRequest{QuickParams: edited, QuickParamsUnset: removed}, extra); err != nil {
 		return bad(err)
 	}
 	snapshot, err := planning.DeploymentTemplate(dep)
@@ -333,6 +340,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err != nil {
 		return bad(err)
 	}
+	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
+		return bad(err)
+	}
 	if shape == deploymentShapeMulti {
 		// Count the effective DP after applying the stored base and edits,
 		// exactly as create does. An omitted field retains the stored value.
@@ -343,14 +353,22 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		if _, err := a.deployments().PrepareDistributedEdit(req, dp, dep.ID); err != nil {
 			return bad(err)
 		}
-		next.Placement = deployment.KeepStoredPlacement(dep.Placement, deployment.StoredPlacement(req.Placement, false))
+		withUnits, err := deployment.WithStoredUnits(dep.Placement, deployment.StoredPlacement(req.Placement, false))
+		if err != nil {
+			return internal(err)
+		}
+		next.Placement = deployment.KeepStoredPlacement(dep.Placement, withUnits)
 	}
 	if shape == deploymentShapePD {
 		if err := planning.CheckPDArgs(engine.Name(), launch.TemplateResidual, launch.UserResidual); err != nil {
 			return bad(err)
 		}
 	}
-	next.QuickParams = keepEquivalentJSON(dep.QuickParams, deployment.LaunchConfigJSON(launch.Quick))
+	quickParams, err := deploy.KeepLegacyQuickParams(dep.QuickParams, deployment.LaunchConfigJSON(launch.Quick), req.QuickParamsUnset)
+	if err != nil {
+		return internal(err)
+	}
+	next.QuickParams = keepEquivalentJSON(dep.QuickParams, quickParams)
 	next.ExtraArgs = deploy.FormatArgsText(launch.UserResidual)
 	// The create's rule on the pinned cards, judged as the edit preview
 	// judges it: only when the edit changes what the rule reads.
