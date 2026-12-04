@@ -30,14 +30,14 @@
 | `openbmb/minicpm3-4b` + Ascend SGLang（`'NoneType' object has no attribute 'view'`） | — | **未处理**（待 Ascend 真机排查）。 |
 | `qwen/qwen3-asr-1.7b` + Ascend vLLM（`Conv2D` 内部 RuntimeError） | — | **未处理**（待 Ascend 真机排查）。 |
 
-### 第 3 类：服务已经 running，按模板示例请求调用失败（3 / 4 已修复并通过真机验证，1 项 PPU 暂搁置）
+### 第 3 类：服务已经 running，按模板示例请求调用失败（4 / 4 全部完成修复或真机复验闭环）
 
 | 条目 | 提交 | 当前状态与验证 |
 |---|---|---|
 | `google/translategemma-27b-it`、`google/translategemma-4b-it`（chat template 缺变量） | `68799cff1`、`065b1d6b0` | **已修复并通过 NVIDIA 真机验证**：新增 `example_content` 声明英译中语言代码文本块，并为 27B PPU 档补齐 `--chat-template-content-format openai`；NVIDIA 4B/27B 在 vLLM `0.30.0-r4` 和 `0.34.0-r1` 实测返回正常译文（27B PPU 档待真机复验，已记入 `docs/dev/ledgers/ppu-support-gaps.md`；Infomaniak HF 权重源未单独实测）。 |
-| `ath-maas/ovis2.5-2b`、`ath-maas/ovis2.5-9b`（及同源 `zai-org/glm-4.1v-9b-base` 海光 callable 档） | `c33d7386d`、`a2a12ba3e` | **已修复并通过海光真机验证**：`c33d7386d` 修复 callable runtime `gpuworks_serve.py` 的流式 SSE `delta` 转换；`a2a12ba3e` 新增 `requires_inline_image: true` 生成带 32×32 纯红 PNG 的多模态示例与 Python 字面量修复。**2026-12-04 海光真机实测** `ATH-MaaS/Ovis2.5-2B-ms-jwjz` 流式 `POST /v1/chat/completions` 返回 200 SSE 并准确描述 `"The image is a solid red square..."`。 |
+| `ath-maas/ovis2.5-2b`、`ath-maas/ovis2.5-9b`（及同源 `zai-org/glm-4.1v-9b-base` 海光 callable 档） | `c33d7386d`、`a2a12ba3e` | **已修复并通过海光真机验证**：`c33d7386d` 修复 callable runtime `gpuworks_serve.py` 的流式 SSE `delta` 转换；`a2a12ba3e` 新增 `requires_inline_image: true` 生成带 32×32 纯红 PNG 的多模态示例与 Python 字面量修复。**2026-12-04 海光真机实测双模型均通过**：`ATH-MaaS/Ovis2.5-2B-ms-jwjz` 返回 200 SSE 并描述 `"The image is a solid red square..."`；`ATH-MaaS/Ovis2.5-9B-834e` 返回 200 SSE 并描述 `"The image is a solid red color with no discernible objects, patterns, or text..."`。 |
 | `wan-ai/wan2.1-t2v-1.3b-diffusers`（视频接口示例缺 `prompt`） | `a2a12ba3e` | **已修复并通过真机验证**：修复 `renderPython` 的 `multipart/form-data` 经 `files=` 发送含 `prompt` 在内的全部表单字段。**2026-12-04 真机实测** `Wan-AI/Wan2.1-T2V-1.3B-Diffusers-o3w3` 调 `POST /v1/videos` 返回 200 及合法异步任务 `0feffc28-3243-4e55-8b21-a63d69bba3b4`（`status: queued`, `size: 832x480`, `seconds: 4`），`GET /v1/videos/{id}` 正常返回。 |
-| `mistralai/voxtral-mini-4b-realtime-2602`（PPU：`bf16-vllm-ppu-2769294d`，探测返回 `Not Found`） | — | **暂搁置**：待在 PPU 真机或 `hggc13.0-vllm0.23.0-r2` 镜像内核查 `/v1/realtime` 路由与探测协议。 |
+| `mistralai/voxtral-mini-4b-realtime-2602`（PPU：`bf16-vllm-ppu-2769294d`，探测返回 `Not Found`） | 无需改模板 | **2026-12-04 PPU 真机复验通过（原报 `Not Found` 系非 WebSocket 探测方式导致）**：以 WebSocket 协议连 `ws://<gateway>/v1/realtime?model=mistralai/Voxtral-Mini-4B-Realtime-2602-2k5o` 成功建连并收到 `session.created`；发送 `session.update` + 1s 16kHz PCM16 静音 + `input_audio_buffer.commit` 后，PPU 引擎正常返回连续 `{"type":"transcription.delta","delta":""}` 且无 `empty multimodal embeddings` 报错。（附注：部署列表页「复制 curl」`ui/src/pages/DeploymentsPage.tsx:625` 对非 chat 模型仍硬编码 `/v1/chat/completions`，误发纯文本会触发 `voxtral_realtime.py:310` 警告刷屏，可单开 UI 小单跟进。） |
 
 ---
 
@@ -80,8 +80,8 @@
 > - **`qwen/qwen3-4b` PPU FP8 档**：`hggc13.0-sglang0.5.23-r1` + `--cuda-graph-backend-prefill disabled` 已在 PPU 真机验通，但因 0.5.23 镜像目前仅在华为 SWR 发布、缺第二个公网源，当前暂退回 `hggc13.0-sglang0.5.13-r3` 并留有切换步骤（`12be97d89`、`007908aad`）。
 > - **尚未处理（2 项 Ascend）**：`openbmb/minicpm3-4b` + Ascend SGLang、`qwen/qwen3-asr-1.7b` + Ascend vLLM。
 >
-> #### 3. 服务 running 后按模板示例请求调用失败（3 / 4 已修复并通过真机验证，1 项 PPU 暂搁置）
-> - **`ath-maas/ovis2.5-2b`、`ath-maas/ovis2.5-9b`（及 `zai-org/glm-4.1v-9b-base` 海光 callable 档）**：修复 callable runtime 流式 SSE `delta` 转换（`c33d7386d`），并在 `openai.chat` 契约新增 `requires_inline_image: true` 生成带 32×32 可解码纯红 PNG 的多模态示例与 Python 字面量修复（`a2a12ba3e`）。**海光真机实测通过**：`ATH-MaaS/Ovis2.5-2B-ms-jwjz` 流式 `POST /v1/chat/completions` 返回 HTTP 200 SSE 并准确识别 `"The image is a solid red square..."`。
+> #### 3. 服务 running 后按模板示例请求调用失败（4 / 4 已闭环）
+> - **`ath-maas/ovis2.5-2b`、`ath-maas/ovis2.5-9b`（及 `zai-org/glm-4.1v-9b-base` 海光 callable 档）**：修复 callable runtime 流式 SSE `delta` 转换（`c33d7386d`），并在 `openai.chat` 契约新增 `requires_inline_image: true` 生成带 32×32 可解码纯红 PNG 的多模态示例与 Python 字面量修复（`a2a12ba3e`）。**海光真机实测双模型均通过**：`ATH-MaaS/Ovis2.5-2B-ms-jwjz`（`"The image is a solid red square..."`）与 `ATH-MaaS/Ovis2.5-9B-834e`（`"The image is a solid red color with no discernible objects, patterns, or text..."`）流式 `POST /v1/chat/completions` 均返回 HTTP 200 SSE 并以 `data: [DONE]` 正常结束。
 > - **`wan-ai/wan2.1-t2v-1.3b-diffusers`**：修复 `renderPython` multipart 分支按 `request.Form` 经 `files=` 发送全部表单字段（`a2a12ba3e`）。**真机实测通过**：`Wan-AI/Wan2.1-T2V-1.3B-Diffusers-o3w3` 调 `POST /v1/videos` 返回 HTTP 200 与合法任务 `id`（`status: queued`），`GET /v1/videos/{id}` 正常返回。
 > - **`google/translategemma-27b-it`、`google/translategemma-4b-it`**：新增 `example_content` 声明英译中语言代码文本块，并为 27B PPU 档补齐 `--chat-template-content-format openai`（`68799cff1`、`065b1d6b0`）。**NVIDIA 真机实测通过**（vLLM `0.30.0-r4` / `0.34.0-r1` 均返回正常译文；27B PPU 档真机复验已登记至 PPU 账本）。
-> - **暂搁置（1 项 PPU）**：`mistralai/voxtral-mini-4b-realtime-2602`（`bf16-vllm-ppu-2769294d`）探测返回 `Not Found`，待核查 `hggc13.0-vllm0.23.0-r2` 镜像内 `/v1/realtime` 路由与 PPU 真机探测。
+> - **`mistralai/voxtral-mini-4b-realtime-2602`（PPU 档 `bf16-vllm-ppu-2769294d`）**：**PPU 真机 WebSocket 实测通过**（无需改模板）。使用 WebSocket 连接 `/v1/realtime?model=...` 正常收到 `session.created`，发送 `session.update`、16kHz PCM16 音频块与 `commit` 后持续返回 `{"type":"transcription.delta",...}`；原报 `Not Found` 系普通 HTTP 探测未做 WebSocket Upgrade 所致（另发现部署列表页「复制 curl」仍硬编码 `/v1/chat/completions`，可后续单开 UI 修复）。
