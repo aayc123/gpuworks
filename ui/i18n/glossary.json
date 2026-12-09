@@ -1411,6 +1411,12 @@
       }
     },
     {
+      "term_en": "Growth Write",
+      "translations": {
+        "zh": "增长写入"
+      }
+    },
+    {
       "term_en": "Extension-Held Card",
       "translations": {
         "zh": "扩展保持的卡"
@@ -1606,6 +1612,12 @@
       "term_en": "Owning Party",
       "translations": {
         "zh": "归属方"
+      }
+    },
+    {
+      "term_en": "Pending Usage",
+      "translations": {
+        "zh": "待定用量"
       }
     },
     {
@@ -2312,6 +2324,18 @@
       }
     },
     {
+      "term_en": "Member Clock Offset",
+      "translations": {
+        "zh": "成员时钟偏差"
+      }
+    },
+    {
+      "term_en": "Storage Stall Warning",
+      "translations": {
+        "zh": "存储停顿告警"
+      }
+    },
+    {
       "term_en": "Key Information",
       "translations": {
         "zh": "令牌信息"
@@ -2333,6 +2357,24 @@
       "term_en": "Disabled Account",
       "translations": {
         "zh": "停用账号"
+      }
+    },
+    {
+      "term_en": "Effect",
+      "translations": {
+        "zh": "影响等级"
+      }
+    },
+    {
+      "term_en": "Permission Mode",
+      "translations": {
+        "zh": "权限模式"
+      },
+      "forbidden": {
+        "zh": [
+          "授权级别",
+          "自动驾驶"
+        ]
       }
     }
   ],

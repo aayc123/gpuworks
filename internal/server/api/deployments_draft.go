@@ -20,12 +20,13 @@ import (
 
 // getDeploymentDraft answers GET /deployments/{id}/draft.
 func (a *apiHandlers) getDeploymentDraft(w http.ResponseWriter, r *http.Request) {
-	dep, err := a.d.Store.GetDeployment(parseUint(chi.URLParam(r, "id")))
+	tenant := a.inTenant(r)
+	dep, err := tenant.Deployment(parseUint(chi.URLParam(r, "id")))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	reqs, err := a.d.Store.DeploymentRequirements(dep.ID)
+	reqs, err := tenant.DeploymentRequirements(dep.ID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -112,6 +113,8 @@ func (a *apiHandlers) deploymentDraft(dep *store.Deployment, reqs map[string][]s
 		NNodes: max(dep.NNodes, 1), NodeRank: dep.NodeRank, DistGroup: dep.DistGroup, DistRole: dep.DistRole,
 		MasterAddr: dep.MasterAddr, MasterPort: dep.MasterPort,
 	}
+	// The deployment's own container limits, when it states any.
+	deployment.KeepStoredContainerResources(&req, dep)
 	// The switch the deployment runs with, which an edit sends back: one
 	// stored on where its launch does not allow it is off.
 	priority, err := deployment.StoredPriorityScheduling(dep, planning.RequirementVendor(reqs), shape == deploymentShapePD)

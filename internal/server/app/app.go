@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/benchexec"
 	"gpuworks.ai/gpuworks/internal/server/obsingest"
 	"gpuworks.ai/gpuworks/internal/server/offlinepkg"
 	"gpuworks.ai/gpuworks/internal/server/planning"
@@ -29,13 +30,16 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/batch"
 	"gpuworks.ai/gpuworks/internal/server/bus"
+	"gpuworks.ai/gpuworks/internal/server/cluster"
 	"gpuworks.ai/gpuworks/internal/server/controller"
+	"gpuworks.ai/gpuworks/internal/server/countlimit"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/expose"
 	"gpuworks.ai/gpuworks/internal/server/healthcheck"
 	"gpuworks.ai/gpuworks/internal/server/hub"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog/packages"
+	"gpuworks.ai/gpuworks/internal/server/leaderterm"
 	"gpuworks.ai/gpuworks/internal/server/modelmeta"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/outbound"
@@ -63,6 +67,17 @@ type App struct {
 	obs           *observability
 	ops           *opsStats // usage analytics' long-term statistics
 	recovery      *recovery.Recoverer
+	// benchmarks admits queued benchmark runs and executes the server-origin
+	// ones in the leader's terms (ADR 0124).
+	benchmarks *benchexec.Executor
+	// termStore is store for the leader-only workers: their calls made
+	// without a context end with the term that runs them (terms).
+	termStore *store.Store
+	// terms names the leadership term running now (runLeaderTerm).
+	terms leaderterm.Current
+	// eventRetentionClock is the wall clock the event retention sweep reads
+	// its cutoff from; nil is time.Now. A test sets it to a clock that is off.
+	eventRetentionClock func() time.Time
 	// proxyTrust is whom the public listeners trust to name a request's
 	// client; a member forwarding a request resolves its client with it.
 	proxyTrust *auth.ProxyTrust
@@ -99,6 +114,16 @@ type App struct {
 	scaleReplicas func(deploymentID uint, role string, replicas int) error
 	// ext is what the extension modules registered (extension_start.go).
 	ext *extensionSet
+	// counts counts what each tenant holds against the count limits
+	// (count_limits.go).
+	counts *countlimit.Counter
+	// termTrace is told when each leader-only worker of a leadership term
+	// starts and stops (business_workers.go); tests set it, production
+	// leaves it nil.
+	termTrace leaderterm.Trace
+	// wake is the gateway's and the placement waits' wake demand, set once
+	// per generation and forwarded to the running term's automation.
+	wake *termWake
 	// ha is the replicated control plane's part of this member's lifecycle
 	// (ha_runtime.go); nil on a single-node server. memberState is the
 	// state that lifecycle keeps on the App.
@@ -148,6 +173,10 @@ func New(cfg Config, log *slog.Logger) (*App, error) {
 // and ha from the call on: a failure closes both.
 func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store, master string, ha haRuntime) (a *App, err error) {
 	a = &App{cfg: cfg, log: log, store: st, bus: b, selfLog: cfg.SelfLog, ha: ha}
+	// The leader-only workers' calls made without a context end with their
+	// term, after the term's final-write limit (ADR 0109 decision 2).
+	a.terms.Grace = termFinalWriteFor(cluster.ProcessStorageTier())
+	a.termStore = st.WithTermContext(a.terms.Context)
 	defer func(built *App) {
 		if err != nil {
 			_ = built.Close()
@@ -177,6 +206,12 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	if ha != nil && ha.clusterMember() {
+		// A member checks every data lane that reached it directly, however
+		// the session's control connection came (ADR 0110 decision 10.8); a
+		// single server leaves it to the keepalive.
+		h.SetClusterMember()
+	}
 	proxies, invalidProxies := publicProxyTrust(cfg)
 	for _, raw := range invalidProxies {
 		log.Warn("invalid trusted proxy, ignored", "value", raw)
@@ -200,8 +235,12 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	if !generation {
 		deploy.SetDefaultImage(deploy.EngineVLLM, cfg.VLLMImage)
 	}
-	ctrl := controller.New(st, h, log)
-	ctrl.SetNetworks(networks)
+	ctrl := controller.New(a.termStore, h, log)
+	// The controller and the automation's scaling resolve networks in the
+	// leader's terms: through the term store, as the rest of their reads.
+	termNetworks := network.New(a.termStore, network.StoreCatalog{Store: a.termStore})
+	ctrl.SetNetworks(termNetworks)
+	ctrl.SetEnginePorts(cfg.EnginePorts.Start, cfg.EnginePorts.End)
 	h.SetEnginePorts(ctrl.EnginePorts)
 	px := proxy.New(storeplane.New(st), networks, storeplane.Tunnels(h), log, cfg.ProxyMaxBodyBytes)
 	a.proxy = px
@@ -235,7 +274,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		log.Warn("cloud provider state stays in memory", "err", err)
 	}
 
-	ctrl.SetInferenceNodeLifecycleHandler(provSvc)
+	ctrl.SetLaunchGates(controller.LaunchGates{InferenceNode: provSvc, Counts: a.countLimits()})
 	// Metrics + logs stores, wired to the hub ingest sinks.
 	obs, err := openObservability(cfg.DataDir)
 	if err != nil {
@@ -271,15 +310,22 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	ai := newAIService(st, obs, box, h.Online)
 	ai.log = log
 	ai.readPrivateHosts = readPrivateHosts
-	health := healthcheck.New(healthSource{store: st}, healthSender{proxy: px}, healthSender{proxy: px})
+	health := healthcheck.New(healthSource{store: a.termStore}, healthSender{proxy: px}, healthSender{proxy: px})
 	// The deployment and instance lists, the dashboard, the monitor and the
 	// batches' model list share one snapshot of every deployment and instance.
 	lists := deployment.NewListsWithConnections(st, modelPreparation{h, ctrl}, nil, h.Online)
-	batches := batch.New(batchRepo{st}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log})
+	batches := batch.New(batchRepo{a.termStore}, batchSender{px}, batch.Config{Dir: filepath.Join(cfg.DataDir, "batch-files"), Models: batchModels{st, modelPreparation{h, ctrl}, lists}, PriorityClasses: priorityClassExists(st), Log: log,
+		// A cluster member holds a batch whose upload landed on another member.
+		FilesElsewhere: ha != nil, FinalCheckpoint: termFinalWriteFor(cluster.ProcessStorageTier())})
 	monSvc := newMonitorAPIServiceOn(lists, st, obs.TSDB(), nil, newRequestSource(st, px.LiveRequests, obs.UX()), health.Health, modelPreparation{h, ctrl}, h.Online)
 
 	a.hub, a.ctrl, a.proxyAcct, a.health, a.batches = h, ctrl, acct, health, batches
-	a.slurmSweep = newSlurmSweep(log, st, provSvc, h.Kick)
+	// The gateway holds requests for sleeping deployments for the whole
+	// generation; a term's automation wakes them (term_wake.go).
+	a.wake = &termWake{}
+	px.SetWakeDemand(a.wake.demand)
+	ctrl.PlacementWaits().OnWait(a.wake.demand)
+	a.slurmSweep = newSlurmSweep(log, a.termStore, provSvc, h.Kick)
 	var restart func()
 	if cfg.SelfRestart {
 		restart = a.requestRestart
@@ -289,9 +335,9 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	a.settings.readPrivateHosts = readPrivateHosts
 	a.settings.installID = installIDOf(master)
 	outside := outsideSources(st, readPrivateHosts, cfg.Distribution)
-	a.usage, a.notices = newImprovementProgram(st, obs.UX(), a.settings, outside.Channel, log, h.SessionCount)
+	a.usage, a.notices = newImprovementProgram(a.termStore, obs.UX(), a.settings, outside.Channel, log, h.SessionCount)
 	h.SetUsageCounters(a.usage.Counters())
-	if a.cards, err = newCardHealth(log, st, h); err != nil {
+	if a.cards, err = newCardHealth(log, a.termStore, h); err != nil {
 		return nil, err
 	}
 
@@ -300,7 +346,7 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	readAgent := func(name string) ([]byte, error) { return cfg.agents.Read(dlDir, name) }
 	provSvc.SetAgentBinaryReader(readAgent)
 	h.SetAgentBinaryReader(readAgent)
-	a.agentUpgrades, err = newAgentUpgrades(st, h, px, cfg.DataDir, cfg.agents, log)
+	a.agentUpgrades, err = newAgentUpgrades(a.termStore, h, px, cfg.DataDir, cfg.agents, log)
 	if err != nil {
 		return nil, err
 	}
@@ -316,13 +362,15 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 	nodeInstaller.UdockerBundleSource = cfg.UdockerBundleSource
 	provision.SetSSHProxy(cfg.SSHProxy)
 	provSvc.ConfigureDrivers(nodeInstaller)
-	recoverer := recovery.New(st, h, provSvc, nodeInstaller, log, recovery.Config{
+	recoverer := recovery.New(a.termStore, h, provSvc, nodeInstaller, log, recovery.Config{
 		Enabled: cfg.RecoveryEnabled, GracePeriod: cfg.RecoveryGracePeriod,
 		InitialInterval: cfg.RecoveryInitialInterval, BackoffMultiplier: cfg.RecoveryBackoffMultiplier,
 		MaxInterval: cfg.RecoveryMaxInterval, RestartWait: cfg.RecoveryRestartWait,
 	})
 	a.recovery = recoverer
 
+	artifactDir := filepath.Join(cfg.DataDir, "benchmark-artifacts")
+	a.benchmarks = newBenchmarkExecutor(a.termStore, b, h, box, artifactDir, obs.IngestMetrics, readPrivateHosts, a.settings.LoopbackURL, api.GatewayCredentialCheck(st, jwtSigner), log)
 	metadataClient := &http.Client{Transport: outbound.TransportWithPrivateHosts(func() (proto.NetworkConfig, error) { return planning.ControlPlaneNetwork(st) }, readPrivateHosts)}
 	apiDeps := api.Deps{
 		NodeDoctor: newNodeDoctor(st, h, nodeInstaller),
@@ -365,47 +413,52 @@ func assembleBusiness(cfg Config, log *slog.Logger, b *bus.Bus, st *store.Store,
 		FetchModelMeta: func(ctx context.Context, source, repo, revision, subfolder string, candidates []string) (*modelmeta.Meta, error) {
 			return modelmeta.FetchFrom(ctx, source, repo, revision, subfolder, candidates, metadataClient, planning.ModelLogins(st))
 		},
-		ServerDialAgent:      h.DialAgentWithSecret,
-		NodeStreams:          peerTransferStreams{h},
-		OpenTerminal:         h.OpenTerminal,
-		NodeCaps:             h.NodeCaps,
-		Terminal:             webterm.New(st),
-		WakeHeld:             wakeHeldBy(px),
-		ProxyV1:              dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(batchAuth(px)), px.Handler()),
-		Batches:              batchConsole{batches},
-		PlaygroundV1:         px.PlaygroundHandler(box),
-		NodePrecheck:         nodePrechecker,
-		NodeInstaller:        connectionInstaller(nodeInstaller, cfg.DataDir),
-		Providers:            provSvc,
-		Networks:             networks,
-		Server:               a.settings,
-		MetricsQuery:         obs.queryMetrics,
-		MetricsLatest:        obs.latestMetrics,
-		MetricsIngest:        obs.IngestMetrics,
-		LogsSearch:           obs.searchLogs,
-		LogsContext:          obs.contextLogs,
-		LogsHistogram:        obs.histogramLogs,
-		Monitor:              monitorService{monSvc},
-		Telemetry:            telemetry,
-		Analytics:            newAnalyticsAPI(ops, st, obs, cfg.DataDir),
-		SchedulingActivity:   ops.sched,
-		CardHealth:           a.cards,
-		Experience:           experienceLauncher(cfg, log),
-		UsageReport:          a.usage,
-		Notices:              a.notices,
-		AI:                   ai,
-		CatalogTemplates:     catalogTemplates{store: st, probe: templateProbe(px)},
-		AuthSigner:           jwtSigner,
-		AISecretbox:          box,
-		BenchmarkArtifactDir: filepath.Join(cfg.DataDir, "benchmark-artifacts"),
-		Recovery:             recoverer,
-		Diagnostics:          diag,
+		ServerDialAgent:    h.DialAgentWithSecret,
+		NodeStreams:        peerTransferStreams{h},
+		OpenTerminal:       h.OpenTerminal,
+		NodeCaps:           h.NodeCaps,
+		Terminal:           webterm.New(st),
+		WakeHeld:           wakeHeldBy(px),
+		ProxyV1:            dataPlane(px.ModelsHandler(), px.KeyHandler(), batches.V1Handler(batchAuth(px, a.ActionRestrictions)), px.Handler()),
+		Batches:            batchConsole{batches},
+		PlaygroundV1:       px.PlaygroundHandler(box),
+		NodePrecheck:       nodePrechecker,
+		NodeInstaller:      connectionInstaller(nodeInstaller, cfg.DataDir),
+		Providers:          provSvc,
+		Networks:           networks,
+		Server:             a.settings,
+		MetricsQuery:       obs.queryMetrics,
+		MetricsLatest:      obs.latestMetrics,
+		MetricsIngest:      obs.IngestMetrics,
+		LogsSearch:         obs.searchLogs,
+		LogsContext:        obs.contextLogs,
+		LogsHistogram:      obs.histogramLogs,
+		Monitor:            monitorService{monSvc},
+		Telemetry:          telemetry,
+		Analytics:          newAnalyticsAPI(ops, st, obs, cfg.DataDir),
+		SchedulingActivity: ops.sched,
+		CardHealth:         a.cards,
+		Experience:         experienceLauncher(cfg, log),
+		UsageReport:        a.usage,
+		Notices:            a.notices,
+		AI:                 ai,
+		CatalogTemplates:   catalogTemplates{store: st, probe: templateProbe(px)},
+		AuthSigner:         jwtSigner,
+		AISecretbox:        box,
+		Benchmarks:         api.BenchmarkHooks{ArtifactDir: artifactDir, Executions: a.benchmarks},
+		Recovery:           recoverer,
+		Diagnostics:        diag,
 	}
 	if err := startExtensions(cfg, a, master, &apiDeps); err != nil {
 		return nil, err
 	}
+	// Every background loop has a placement before any runs.
+	if _, err := a.businessWorkerPlan(); err != nil {
+		return nil, fmt.Errorf("background workers: %w", err)
+	}
 	handler := a.apiRouter(apiDeps, cfg.sessionPolicy(proxies))
-	a.scaleReplicas = planning.Scaling{Store: st, Resolve: networks.Resolve, Online: h.Online, UCXNetlinkHang: h.UCXNetlinkHang}.ScaleScheduled
+	// Only the automation, a leader-only worker, scales through this.
+	a.scaleReplicas = planning.Scaling{Store: a.termStore, Resolve: termNetworks.Resolve, Online: h.Online, UCXNetlinkHang: h.UCXNetlinkHang, Scheduling: true}.ScaleScheduled
 	handler = businessChain(proxies, log, cfg.DataDir, cfg.experienceGuard(handler))
 	handler = publicHandler(handler, a.memberHandler, notServedAnswer(proxies, log, cfg.DataDir), generation)
 

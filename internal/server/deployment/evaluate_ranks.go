@@ -87,7 +87,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			Preview:         true, AllowUnresolvedImage: true, ExcludeDeploymentID: env.excludeDeployment, Engine: eng.Name(), Model: model, Node: rankNode,
 			Selection: rankSelection, Placement: placement, Quick: quick, ExtraArgs: userExtraArgs,
 			Topology:   topology,
-			Source:     planning.LaunchSourceFromRequest(rankImage, requestOverrides),
+			Source:     planning.LaunchSourceFromRequest(rankImage, requestOverrides, RequestResourceLayer(env.request)),
 			ModelMount: modelMount, ComponentMounts: componentMounts,
 			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy),
 			MasterAddr: req.MasterAddr, MasterPort: req.MasterPort,
@@ -101,6 +101,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			return false
 		}
 		res := plan.Resolved
+		resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, rankImage, s.d.Store.ImageOmniSupport)...)
 		draftInputs = append(draftInputs, plan.LaunchInput)
 		resp.Warnings = append(resp.Warnings, plan.Warnings...)
 		resp.Warnings = append(resp.Warnings, plan.Output.Warnings...)
@@ -198,6 +199,7 @@ func (s *Service) evaluateRankFallback(env evaluateRankEnv) bool {
 		res = deploy.SymbolizePreviewTP(eng, res, launch.TemplateResidual, launch.UserResidual)
 	}
 	resp.Warnings = append(resp.Warnings, launchWarnings...)
+	resp.Warnings = append(resp.Warnings, deploy.PreviewImageWarnings(eng, res, env.rankSelection.Image, s.d.Store.ImageOmniSupport)...)
 	setEvaluateLaunch(resp, res)
 	return true
 }

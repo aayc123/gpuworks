@@ -82,7 +82,7 @@ func TestWan21VideoExampleSendsThePromptAsMultipart(t *testing.T) {
 			if want := map[string]string{"model": exampleModel, "prompt": "A sunrise over mountains"}; !reflect.DeepEqual(request.Form, want) {
 				t.Errorf("%s form = %v, want %v", spec.Name, request.Form, want)
 			}
-			if want := "curl -X POST \"$GPUWORKS_URL/v1/videos\" \\\n  -H \"Authorization: Bearer $GPUWORKS_API_KEY\" \\\n  -F model=<served-model> \\\n  -F prompt=\"A sunrise over mountains\"\n"; !strings.HasPrefix(example.Curl, want) {
+			if want := "curl -X POST \"$GPUWORKS_URL/v1/videos\" \\\n  -H \"Authorization: Bearer $GPUWORKS_API_KEY\" \\\n  --form-string model='<served-model>' \\\n  --form-string prompt='A sunrise over mountains'\n"; !strings.HasPrefix(example.Curl, want) {
 				t.Errorf("%s curl:\n%s", spec.Name, example.Curl)
 			}
 			if want := "form = {\n    \"model\": (None, \"<served-model>\"),\n    \"prompt\": (None, \"A sunrise over mountains\"),\n}\nresponse = requests.post(base_url + \"/v1/videos\", headers=headers, files=form)\n"; !strings.Contains(example.Python, want) {

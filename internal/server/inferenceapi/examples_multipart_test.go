@@ -7,7 +7,7 @@ import (
 )
 
 // The Python snippet of a multipart operation sends the same form as the
-// structured request and the curl snippet: every text field and every "@"
+// structured request and the curl snippet: every text field and every file
 // upload, as multipart/form-data. It used to be the audio transcription
 // snippet whatever the operation was, so a video or an image edit uploaded
 // audio.wav as "file" and sent no prompt.
@@ -26,8 +26,8 @@ func TestMultipartExampleSendsItsFormFromCurlAndPython(t *testing.T) {
 			form:      map[string]string{"model": "svc", "prompt": "A sunrise over mountains"},
 			curl: `curl -X POST "$GPUWORKS_URL/v1/videos" \
   -H "Authorization: Bearer $GPUWORKS_API_KEY" \
-  -F model=svc \
-  -F prompt="A sunrise over mountains"
+  --form-string model=svc \
+  --form-string prompt='A sunrise over mountains'
 
 `,
 			python: comment + `form = {
@@ -44,20 +44,20 @@ job = response.json()
 			operation: Operation{Type: OperationVideoGenerate, Endpoint: "/v1/videos/sync", Mode: "sync", RequestEncoding: EncodingMultipart, Inputs: []InputField{
 				{Name: "size", Kind: "select", Options: []string{"832x480", "640x360"}, Default: "832x480"},
 				{Name: "seconds", Kind: "number", Default: 4},
-				{Name: "negative_prompt", Kind: "text", Required: true},
+				{Name: "negative_prompt", Kind: "text", Default: "@keep-as-text"},
 				{Name: "fps", Kind: "number"},
 			}},
-			form: map[string]string{"model": "svc", "negative_prompt": "Reference text", "prompt": "A sunrise over mountains", "seconds": "4", "size": "832x480"},
+			form: map[string]string{"model": "svc", "negative_prompt": "@keep-as-text", "prompt": "A sunrise over mountains", "seconds": "4", "size": "832x480"},
 			curl: `curl -X POST "$GPUWORKS_URL/v1/videos/sync" \
   -H "Authorization: Bearer $GPUWORKS_API_KEY" \
-  -F model=svc \
-  -F negative_prompt="Reference text" \
-  -F prompt="A sunrise over mountains" \
-  -F seconds=4 \
-  -F size=832x480`,
+  --form-string model=svc \
+  --form-string negative_prompt='@keep-as-text' \
+  --form-string prompt='A sunrise over mountains' \
+  --form-string seconds=4 \
+  --form-string size=832x480`,
 			python: comment + `form = {
     "model": (None, "svc"),
-    "negative_prompt": (None, "Reference text"),
+    "negative_prompt": (None, "@keep-as-text"),
     "prompt": (None, "A sunrise over mountains"),
     "seconds": (None, "4"),
     "size": (None, "832x480"),
@@ -72,9 +72,9 @@ response.raise_for_status()
 			form:      map[string]string{"image": "@input.png", "model": "svc", "prompt": "Make the background blue"},
 			curl: `curl -X POST "$GPUWORKS_URL/v1/images/edits" \
   -H "Authorization: Bearer $GPUWORKS_API_KEY" \
-  -F image="@input.png" \
-  -F model=svc \
-  -F prompt="Make the background blue"`,
+  -F image='@input.png' \
+  --form-string model=svc \
+  --form-string prompt='Make the background blue'`,
 			python: comment + `with open("input.png", "rb") as upload:
     form = {
         "image": upload,
@@ -91,8 +91,8 @@ print(response.json())`,
 			form:      map[string]string{"file": "@audio.wav", "model": "svc"},
 			curl: `curl -X POST "$GPUWORKS_URL/v1/audio/transcriptions" \
   -H "Authorization: Bearer $GPUWORKS_API_KEY" \
-  -F file="@audio.wav" \
-  -F model=svc`,
+  -F file='@audio.wav' \
+  --form-string model=svc`,
 			python: comment + `with open("audio.wav", "rb") as upload:
     form = {
         "file": upload,
@@ -109,10 +109,10 @@ print(response.json())`,
 				{Name: "last_frame", Kind: "file", Encoding: "multipart", Required: true},
 			}},
 			form: map[string]string{"first_frame": "@fixture.bin", "last_frame": "@fixture.bin", "model": "svc", "prompt": "A sunrise over mountains"},
-			curl: `  -F first_frame="@fixture.bin" \
-  -F last_frame="@fixture.bin" \
-  -F model=svc \
-  -F prompt="A sunrise over mountains"`,
+			curl: `  -F first_frame='@fixture.bin' \
+  -F last_frame='@fixture.bin' \
+  --form-string model=svc \
+  --form-string prompt='A sunrise over mountains'`,
 			python: comment + `with open("fixture.bin", "rb") as upload_1, open("fixture.bin", "rb") as upload_2:
     form = {
         "first_frame": upload_1,
@@ -149,12 +149,7 @@ response.raise_for_status()
 					t.Errorf("python sends %s, which is not multipart:\n%s", other, example.Python)
 				}
 			}
-			uploads := 0
-			for _, value := range tc.form {
-				if strings.HasPrefix(value, "@") {
-					uploads++
-				}
-			}
+			uploads := strings.Count(tc.curl, "  -F ")
 			if got := strings.Count(example.Python, `, "rb") as `); got != uploads {
 				t.Errorf("python opens %d files to upload, the form has %d:\n%s", got, uploads, example.Python)
 			}

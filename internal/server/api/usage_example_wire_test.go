@@ -137,7 +137,7 @@ func TestTemplateUsageExampleWireShapes(t *testing.T) {
 	if want := []string{`"GET" "/v1/videos/{id}"`, `"GET" "/v1/videos/{id}/content"`, `"DELETE" "/v1/videos/{id}"`}; !reflect.DeepEqual(followUps, want) {
 		t.Fatalf("video follow-ups = %v, want %v", followUps, want)
 	}
-	if !strings.Contains(video.Curl, `-F prompt="A sunrise over mountains"`) ||
+	if !strings.Contains(video.Curl, `--form-string prompt='A sunrise over mountains'`) ||
 		!strings.Contains(video.Python, `"prompt": (None, "A sunrise over mountains"),`) ||
 		!strings.Contains(video.Python, `requests.post(base_url + "/v1/videos", headers=headers, files=form)`) {
 		t.Fatalf("video snippets:\n%s\n%s", video.Curl, video.Python)

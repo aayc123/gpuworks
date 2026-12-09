@@ -509,7 +509,7 @@ func (s *Store) DeploymentsUsingStorage(storageID uint) ([]uint, error) {
 
 func deploymentsUsingStorage(db *gorm.DB, storageID uint, readers []uint) ([]uint, error) {
 	var pinned []uint
-	if err := db.Model(&DeploymentNodeRequirement{}).Where("key = ? AND value = ?", nodelabel.KeyStorage, strconv.FormatUint(uint64(storageID), 10)).
+	if err := acrossTenants(db).db.Model(&DeploymentNodeRequirement{}).Where("key = ? AND value = ?", nodelabel.KeyStorage, strconv.FormatUint(uint64(storageID), 10)).
 		Pluck("deployment_id", &pinned).Error; err != nil {
 		return nil, err
 	}
@@ -523,7 +523,10 @@ func (s *Store) StorageTasksForNode(node *Node) ([]proto.StorageTask, error) {
 		return nil, err
 	}
 	tasks := make([]proto.StorageTask, 0, len(effective))
-	identity := s.ControlPlaneIdentity()
+	identity, err := s.EnsureControlPlaneIdentity()
+	if err != nil {
+		return nil, err
+	}
 	for _, eff := range effective {
 		task := proto.StorageTask{
 			ID: eff.Storage.ID, Name: eff.Storage.Name, Type: eff.Storage.Type,

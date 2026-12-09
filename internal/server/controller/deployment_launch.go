@@ -302,7 +302,7 @@ func (c *Controller) recordRefusalAs(dep *store.Deployment, reason scheduler.Rea
 		c.log.Info("deployment not schedulable yet", "dep", dep.ID,
 			"code", reason.Code, "reason", reason.Message, "params", reason.Params)
 	}
-	c.store.AddDeploymentEventCode(dep.ID, store.EventKindSchedule,
+	c.store.AddDeploymentEventCode(dep.TenantID, dep.ID, store.EventKindSchedule,
 		store.EventDeploymentUnschedulable, payload)
 	c.q.addAfter(depKey(dep.ID), window)
 }
@@ -320,6 +320,7 @@ func (c *Controller) launchRequest(dep *store.Deployment, node *store.Node, mode
 	req, templateLayer, modelHostPath, err := planning.DeploymentLaunch(dep, reqs, node, model, files.paths())
 	req.ImplicitServedName = c.translatesServedName(node)
 	req.AgentCaps = c.nodeCaps(node)
+	req.AgentResourceLimitsUnavailable = c.nodeResourceLimitsUnavailable(node)
 	return req, templateLayer, modelHostPath, err
 }
 
