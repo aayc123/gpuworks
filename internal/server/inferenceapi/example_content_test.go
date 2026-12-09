@@ -176,7 +176,7 @@ func TestChatExampleSendsTheDeclaredContentParts(t *testing.T) {
 		if example.Request.Method != "POST" || example.Request.Endpoint != "/v1/chat/completions" || example.Request.ContentType != "application/json" || example.Request.Form != nil || len(example.FollowUps) != 0 {
 			t.Fatalf("%s request = %+v", tc.mode, example.Request)
 		}
-		wantBody := `{"messages":[{"content":[{"source_lang_code":"en","target_lang_code":"zh","text":"Hello","type":"text"}],"role":"user"}],"model":"svc","stream":` + tc.stream + `,"temperature":0}`
+		wantBody := `{"messages":[{"content":[{"type":"text","text":"Hello","source_lang_code":"en","target_lang_code":"zh"}],"role":"user"}],"model":"svc","stream":` + tc.stream + `,"temperature":0}`
 		if got := string(example.Request.Body); got != wantBody {
 			t.Fatalf("%s body = %s\nwant   %s", tc.mode, got, wantBody)
 		}
@@ -189,10 +189,10 @@ func TestChatExampleSendsTheDeclaredContentParts(t *testing.T) {
         {
             "content": [
                 {
-                    "source_lang_code": "en",
-                    "target_lang_code": "zh",
+                    "type": "text",
                     "text": "Hello",
-                    "type": "text"
+                    "source_lang_code": "en",
+                    "target_lang_code": "zh"
                 }
             ],
             "role": "user"
@@ -228,7 +228,7 @@ func TestChatExampleKeepsTheDeclaredContentPartsAsWritten(t *testing.T) {
 		t.Fatalf("body = %s, %v", example.Request.Body, err)
 	}
 	// The second part names no language, so it carries no language key.
-	wantContent := `[{"source_lang_code":"zh","target_lang_code":"en","text":"今天的会议改到下午三点。<不要翻译> it's","type":"text"},{"text":"Second part\n","type":"text"}]`
+	wantContent := `[{"type":"text","text":"今天的会议改到下午三点。<不要翻译> it's","source_lang_code":"zh","target_lang_code":"en"},{"type":"text","text":"Second part\n"}]`
 	if got := string(body.Messages[0].Content); got != wantContent {
 		t.Fatalf("content = %s\nwant      %s", got, wantContent)
 	}

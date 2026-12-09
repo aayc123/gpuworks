@@ -43,7 +43,7 @@ func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantContent = `[{"source_lang_code":"en","target_lang_code":"zh","text":"Hello","type":"text"}]`
+	const wantContent = `[{"type":"text","text":"Hello","source_lang_code":"en","target_lang_code":"zh"}]`
 	const wantBody = `{"messages":[{"content":` + wantContent + `,"role":"user"}],"model":"<served-model>","stream":true}`
 	found := map[string]int{}
 	for _, model := range catalog.Models {

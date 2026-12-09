@@ -20,7 +20,7 @@ import (
 
 // translationExampleContent is the content of a chat example that declares
 // one language-coded text part, as it reads on the wire.
-const translationExampleContent = `[{"source_lang_code":"en","target_lang_code":"zh","text":"Hello","type":"text"}]`
+const translationExampleContent = `[{"type":"text","text":"Hello","source_lang_code":"en","target_lang_code":"zh"}]`
 
 // What a client of the template API reads for a chat operation that declares
 // its example content: the declared parts as the content of the one user
@@ -61,10 +61,10 @@ func wantTranslationExample(t *testing.T, name string, example wireExample) {
 	}
 	payload := `            "content": [
                 {
-                    "source_lang_code": "en",
-                    "target_lang_code": "zh",
+                    "type": "text",
                     "text": "Hello",
-                    "type": "text"
+                    "source_lang_code": "en",
+                    "target_lang_code": "zh"
                 }
             ],
             "role": "user"`

@@ -163,7 +163,7 @@ func TestPlaygroundCatalogExampleFollowsTheStoredInlineImageRequirement(t *testi
 		if err != nil {
 			t.Fatal(err)
 		}
-		dep, err := st.CreateDeployment(&store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: item.served, State: "active", Engine: "callable"})
+		dep, err := createDeployment(st, &store.Deployment{ModelID: model.ID, NodeID: node.ID, ServedName: item.served, State: "active", Engine: "callable"})
 		if err != nil {
 			t.Fatal(err)
 		}
