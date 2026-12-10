@@ -454,6 +454,8 @@ type Params struct {
 	// ImageKV is what the launch's image declares about the engine's native
 	// KV offload (ADR 0098); the zero value declares nothing.
 	ImageKV ImageKVOffload
+	// CatalogEngineVersion is the release registered for the effective image.
+	CatalogEngineVersion string
 	// RuntimeDriver is the container runtime the target node reports
 	// ("docker", "udocker", "host", ...); empty when no node is known.
 	RuntimeDriver string

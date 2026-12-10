@@ -11,14 +11,11 @@ specs:
   display_name_en: Ampere+ · BF16
   scenario: balanced
   engine: vllm
-  # Fails at startup when the deployment turns on "sleepable".
-  # GPUWorks then adds --enable-sleep-mode, and vLLM-Omni 0.34 refuses a
-  # top-level flag that both stages of this pipeline would take
-  # ("stage-specific flags targeting multiple stages: --enable-sleep-mode
-  # (stages [0, 1])"); vLLM-Omni 0.30 had no such check. Sleepable is off
-  # unless the operator turns it on, so the default launch is unaffected.
-  # Seen on H20-3e with this image: with the flag the engine exits before
-  # loading weights; without it the same launch starts and serves a request.
+  # For this single-GPU profile GPUWorks omits the global --tensor-parallel-size.
+  # GPUWorks rejects sleepable launches and a top-level --enable-sleep-mode
+  # before startup. Omni 0.34 reports that this flag targets stages 0 and 1.
+  # On ubuntu-159, instance 7ebfddcb58d2 started with a manual command on this
+  # image (ID prefix sha256:23f21dbe) and generated audio in the playground.
   image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1
   weights:
     quantization: bf16

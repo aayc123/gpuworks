@@ -1,8 +1,10 @@
 package deploy
 
 import (
+	"slices"
 	"strings"
 
+	enginenames "gpuworks.ai/gpuworks/internal/engines"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
@@ -29,8 +31,29 @@ func vllmOmniUsesStageTP(image string, p Params) bool {
 	if !isVLLMOmniLaunch(p.TemplateArgs) && !isVLLMOmniLaunch(p.ExtraArgs) {
 		return false
 	}
-	version := ImageEngineVersion("vllm-omni", image, "")
+	return vllmOmniHasStageFlags(image, p.CatalogEngineVersion)
+}
+
+func vllmOmniHasStageFlags(image, catalogVersion string) bool {
+	version := ImageEngineVersion("vllm-omni", image, catalogVersion)
 	return version != "" && compareVersion(version, "0.34.0") >= 0
+}
+
+// validateOmniSleep checks the effective command, including a recognized manual invocation.
+// Template wrappers such as MOSS forward the engine-mode argv to vllm serve.
+func validateOmniSleep(input ResolveLaunchInput, launch ResolvedLaunch) error {
+	if input.Engine.Name() != EngineVLLM || !vllmOmniHasStageFlags(input.Image, input.Params.CatalogEngineVersion) {
+		return nil
+	}
+	args := LaunchEngineArgs(EngineVLLM, launch)
+	if !isVLLMOmniLaunch(args) {
+		return nil
+	}
+	features, _ := enginenames.ArgumentFeatures(EngineVLLM, args)
+	if input.Params.Sleepable || slices.Contains(features, enginenames.EngineSleep) {
+		return messages.NewProductError(messages.ErrorVLLMOmniGlobalSleep, "disable sleepable and remove the top-level --enable-sleep-mode for vLLM-Omni 0.34 and later", nil)
+	}
+	return nil
 }
 
 // ImageWarnings reads the final server invocation; a model name, a shell

@@ -634,6 +634,8 @@ example_content:
 
 声明后，模板页「调用方法」的请求体、curl 和 Python 示例把这些内容块作为 `content` 发送，每块只带它声明的字段。每个内容块的 `type` 只能是 `text`，`text` 不能为空并按原样保留；`source_lang_code` 和 `target_lang_code` 要么都写、要么都不写；其他键不接受。它与 `example_input.message`、`requires_inline_image` 说的是同一段内容，三者只能声明一个。它只影响示例，从不改写实际请求，试验场对话页的输入框也不从它开始。
 
+契约按推理规格保存这两项声明。同一个 Ovis2.5-9B 模型使用同一个聊天端点时，海光 callable 档要求每次请求带一张内联图片，PPU vLLM 档接受纯文本。模型的 `input_modalities` 列出支持的输入类型，无法据此判断某个规格是否要求带图。TranslateGemma 示例中的语言对由模板作者选择，仅凭 `Hello` 无法推断目标语言。`example_input.message` 只能保存字符串，`request_defaults` 也不能设置主输入 `messages`，因此契约用 `example_content` 保存完整的示例内容块。请求体、curl 和 Python 示例均在读取契约时生成。
+
 模板创建部署时，若部署所用的模型还没有自己的操作，模板声明的操作（以及模型级
 `input_modalities`）写入该模型，作为它的初始操作；部署页、Playground 及其代理只读模型上的
 操作。模型已有的非空操作不会被后续部署覆盖，但登记模型时按仓库任务推断出的、只有类型的操作视为未配置，会被模板声明替换；空列表（包括在模型页显式清空成的 `[]`）会由下一次部署且声明了操作的模板补齐。

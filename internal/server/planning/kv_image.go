@@ -11,15 +11,13 @@ import (
 // ImageRefReader is the read a launch needs to find its image's catalog row;
 // *store.Store satisfies it.
 type ImageRefReader interface {
-	ResolveImageRef(ref string) (*store.Image, error)
+	ResolveImageMetadata(ref string) (*store.Image, error)
 }
 
-// ImageKVOffloadOf is what the catalog row of a launch's image declares about
-// the engine's native KV offload (ADR 0098). An image the catalog does not
-// have, or a row that declares nothing, yields the zero value, which leaves
-// the launch as it was.
-func ImageKVOffloadOf(images ImageRefReader, ref string) deploy.ImageKVOffload {
-	return lookupCatalogImage(images, ref).kvOffload()
+// ImageLaunchFacts reads the native KV offload support (ADR 0098) and engine
+// release of the selected image from the same catalog row.
+func ImageLaunchFacts(images ImageRefReader, ref string) (deploy.ImageKVOffload, string) {
+	return lookupCatalogImage(images, ref).launchFacts()
 }
 
 // catalogImageLookup is one read of a launch's image from the catalog. A
@@ -35,7 +33,7 @@ func lookupCatalogImage(images ImageRefReader, ref string) *catalogImageLookup {
 	if images == nil || lookup.ref == "" {
 		return lookup
 	}
-	if row, err := images.ResolveImageRef(lookup.ref); err == nil {
+	if row, err := images.ResolveImageMetadata(lookup.ref); err == nil {
 		lookup.image = row
 	}
 	return lookup
@@ -57,9 +55,9 @@ func (l *catalogImageLookup) sizeBytes() int64 {
 	return 0
 }
 
-func (l *catalogImageLookup) kvOffload() deploy.ImageKVOffload {
+func (l *catalogImageLookup) launchFacts() (deploy.ImageKVOffload, string) {
 	if l == nil || l.image == nil {
-		return deploy.ImageKVOffload{}
+		return deploy.ImageKVOffload{}, ""
 	}
 	return deploy.ImageKVOffload{
 		Image:         l.ref,
@@ -67,5 +65,5 @@ func (l *catalogImageLookup) kvOffload() deploy.ImageKVOffload {
 		DiskTier:      enginenames.KVTierSupport(l.image.KVDiskTier),
 		NeedsHMAOff:   l.image.KVNeedsHMAOff,
 		DiskMinKernel: l.image.KVDiskMinKernel,
-	}
+	}, l.image.EngineVersion
 }

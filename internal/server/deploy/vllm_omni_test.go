@@ -1,10 +1,13 @@
 package deploy
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"gpuworks.ai/gpuworks/internal/server/messages"
 )
 
 func TestVLLMOmniLaunchStatesNoGPUMemoryShare(t *testing.T) {
@@ -126,6 +129,42 @@ func TestVLLMOmniSingleGPUDefaultTP(t *testing.T) {
 			}
 			if slices.Contains(args, "--omni") != (isVLLMOmniLaunch(test.templateArgs) || isVLLMOmniLaunch(test.extraArgs)) {
 				t.Fatalf("unexpected --omni in argv %v", args)
+			}
+		})
+	}
+}
+
+func TestVLLMOmniGlobalSleep(t *testing.T) {
+	for _, tc := range []struct {
+		name, version string
+		args          []string
+		sleepable     bool
+		manual        string
+		reject        bool
+	}{
+		{name: "sleepable deployment", version: "0.34.0", args: []string{"--omni"}, sleepable: true, reject: true},
+		{name: "explicit sleep flag", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, reject: true},
+		{name: "manual invocation", version: "0.34.0", manual: "exec vllm serve /model --omni --enable-sleep-mode --port 30000", reject: true},
+		{name: "sleep disabled", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode=false"}},
+		{name: "older Omni release", version: "0.30.0", args: []string{"--omni"}, sleepable: true},
+		{name: "ordinary vLLM", version: "0.34.0", sleepable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := ResolveLaunchInput{
+				Engine: vLLMEngine{}, Image: "registry.example/runner:custom",
+				Params: Params{AssignedGPUs: 1, APIPort: 30000, TemplateArgs: tc.args, Sleepable: tc.sleepable, CatalogEngineVersion: tc.version},
+			}
+			if tc.manual != "" {
+				input.ContainerOverrides = ContainerOverrides{CommandMode: "manual", CmdDisplay: tc.manual}
+			}
+			_, err := ResolveLaunch(input)
+			if tc.reject {
+				var product *messages.ProductError
+				if !errors.As(err, &product) || product.Code() != messages.ErrorVLLMOmniGlobalSleep {
+					t.Fatalf("want Omni sleep refusal, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

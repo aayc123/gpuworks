@@ -1,10 +1,21 @@
 package seed
 
 import (
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 )
+
+func TestMinerULogitsProcessorV2(t *testing.T) {
+	python := pythonWith(t, "torch", "MinerU Model Runner V2 logits masking was not tested")
+	cmd := exec.Command(python, "-B", "test_mineru_logits_processor_v2.py")
+	cmd.Dir = filepath.Join("..", "..", "..", "..", "build", "inference-templates", "mineru")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("MinerU V2 processor: %v\n%s", err, output)
+	}
+}
 
 // MinerU is a remote VLM consumer. A generic document-parser/callable recipe
 // would expose the wrong API and leave model acquisition outside the platform.

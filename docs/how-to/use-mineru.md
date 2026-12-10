@@ -19,6 +19,8 @@ Turing 档位使用 `gpuworks/gpuworks-runner:cuda12.9-vllm0.31.0-r2`，并通�
 Turing 配方已在 Quadro RTX 8000（SM 7.5）上完成经 GPUWorks 网关的单页 PDF
 解析验证，输出包含正文与表格的 Markdown。该验证使用下面固定版本的客户端。
 
+**H20 真机启动记录（Ampere 及以上档位）**　在 GPUWorks 构建 `e644d9586` 上，部署 2 使用内置模板 250 的 `fp16-vllm-nvidia` 档，保留模板参数，在 `h20-verify` 的 GPU 6 上用单卡约 70 秒就绪。运行时镜像 ID 为 `sha256:b37a869440764e7fe978c02ca0fc3664ccd310dedb8ff004d9386cd04c696201`，容器内为 vLLM 0.34.0、torch 2.14.0+cu130、CUDA 13.0.2。实际命令带 `--tensor-parallel-size 1 --dtype float16 --max-model-len 16384` 和 `--logits-processors mineru_logits_processor_v2:MinerUNoRepeatNGramLogitsProcessor`，模块来自模板设置的 `PYTHONPATH=/opt/gpuworks/mineru`。
+
 模型提供 `/v1/chat/completions`，采用 MinerU 专用的版面与内容识别提示词。
 普通聊天成功不代表 PDF 解析验收通过；应使用下面的 MinerU 客户端验证。
 

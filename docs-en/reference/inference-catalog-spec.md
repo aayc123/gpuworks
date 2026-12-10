@@ -633,6 +633,8 @@ example_content:
 
 Once declared, the request body, the curl example and the Python example under "Usage" on the template page send these content parts as `content`, each with only the fields it declares. The `type` of a content part must be `text`; its `text` must be nonempty and is kept as written; `source_lang_code` and `target_lang_code` are declared together or not at all; no other key is accepted. It states the same content as `example_input.message` and `requires_inline_image`, so only one of the three may be declared. It only affects examples and never rewrites actual requests, and the input box of the Playground chat page does not start from it.
 
+The contract stores these declarations per inference profile. Two Ovis2.5-9B profiles use the same chat endpoint, yet the Hygon callable profile requires an inline image in every request and the PPU vLLM profile accepts text alone. Model-level `input_modalities` lists supported input types and cannot express that per-profile requirement. For TranslateGemma, the template author chooses the language pair. The example text `Hello` gives no indication of the target language. Since `example_input.message` holds only a string and `request_defaults` cannot set the primary input `messages`, the contract stores the full example content parts in `example_content`. The request body, curl and Python examples are generated when the contract is read.
+
 When a template creates a deployment, if the deployment's model does not yet have its own operations, the operations declared by the template (along with model-level
 `input_modalities`) are written to the model as its initial operations. The deployment page, Playground, and its proxy read only the operations
 on the model. Existing nonempty operations are not overwritten by subsequent deployments, except that type-only operations inferred from the repository's tasks at registration count as unconfigured and are replaced by the template's declaration. An empty list, including `[]` explicitly cleared on the model page, is populated from the next deployed template that declares operations.
@@ -867,7 +869,7 @@ Warnings do not block import. A successful import response includes the same `wa
 <!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 <!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
-<!-- translation-source-sha256: 8008e5f882afa6c95ee9d022e650e71b35bd4859d0783c4eef7dbc7d1d28642d ## api: External HTTP Contract -->
+<!-- translation-source-sha256: 374024a9ca70b4e4595d31dac502dcdac61e44b811ecae7d01b746d019e7e350 ## api: External HTTP Contract -->
 <!-- translation-source-sha256: 75cb40c1939c8cdde57f7bd9725a60ef6833cac64140a595a9d88c85da2a1c7f ### api.tokenizer_ref: Independent Tokenizer Source -->
 <!-- translation-source-sha256: 7a250e5a02165b91282a0bc517187d409ca0a3991ff66ccde34262b5bda86067 ### api.metrics: Engine Metric Mapping -->
 <!-- translation-source-sha256: c43a7f1c915e00849d832b88aa1423056a03dc492634a4d24793ca3c94807e8d ### api.request_stats: Per-Request Statistics in Responses -->

@@ -124,6 +124,8 @@ specs:
   display_name_en: 910B (A2) · BF16
   scenario: balanced
   engine: vllm
+  # This built-in profile started on an Ascend 910B. A separate manual deployment
+  # transcribed a 181-second MP3 (HTTP 200, usage.seconds=181).
   image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
   assets:
   - file: assets/runtime-910b.tar.gz
@@ -138,7 +140,6 @@ specs:
     HF_HUB_OFFLINE: '1'
     NCCL_SOCKET_IFNAME: 'lo'
     TRANSFORMERS_OFFLINE: '1'
-    VLLM_ENGINE_READY_TIMEOUT_S: '7170'
     VLLM_HOST_IP: '127.0.0.1'
   weights:
     quantization: bf16
