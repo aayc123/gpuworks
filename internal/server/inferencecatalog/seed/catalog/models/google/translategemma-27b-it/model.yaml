@@ -15,6 +15,21 @@ specs:
   display_name_en: PPU · BF16
   scenario: balanced
   engine: vllm
+  # Stays on hggc13.0-vllm0.23.0-r2 until hggc13.0-vllm0.34.0-r1 has a second
+  # public registry copy. Verified on physical PPU hardware:
+  # - On hggc13.0-vllm0.23.0-r2 (vLLM 0.23.0), even with
+  #   --chat-template-content-format openai, _parse_chat_message_content_part
+  #   in vllm/entrypoints/chat_utils.py returns {"type": "text", "text": ...}
+  #   and drops source_lang_code / target_lang_code, so the declared example
+  #   still fails with HTTP 400 "'dict object' has no attribute ''".
+  # - On swr.cn-southwest-2.myhuaweicloud.com/gpuworks/gpuworks-runner:hggc13.0-vllm0.34.0-r1
+  #   with the same weights and --chat-template-content-format openai, the
+  #   declared language-coded example returns HTTP 200 SSE ("你好。") while a
+  #   plain-string message returns HTTP 400.
+  # - hggc13.0-vllm0.34.0-r1 is currently published on Huawei SWR only
+  #   (registry_sources: [] in build/runner-images/matrix.yaml), so a built-in
+  #   template cannot switch to it until a second public registry copy is
+  #   published and declared in matrix.yaml.
   image: gpuworks/gpuworks-runner:hggc13.0-vllm0.23.0-r2
   weights:
     quantization: bf16
