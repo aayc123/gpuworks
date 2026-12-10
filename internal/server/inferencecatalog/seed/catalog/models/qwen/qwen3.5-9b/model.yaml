@@ -127,48 +127,6 @@ specs:
     - type: openai.chat
       endpoint: /v1/chat/completions
       mode: stream
-- name: bf16-vllm-hygon-b19083d0
-  display_name_zh_cn: K100 / BW · BF16
-  display_name_en: K100 / BW · BF16
-  scenario: balanced
-  engine: vllm
-  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
-  weights:
-    quantization: bf16
-    sources:
-    - huggingface:
-        repo_id: Qwen/Qwen3.5-9B
-        revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
-    - modelscope:
-        repo_id: Qwen/Qwen3.5-9B
-        revision: 460979c3d11864dd16408d860ac930a360a2fac2
-  weight_bytes: 19329394438
-  gpus:
-    vendor: hygon
-    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
-  args:
-  - --dtype
-  - auto
-  - --trust-remote-code
-  - --enable-auto-tool-choice
-  - --tool-call-parser
-  - qwen3_coder
-  - --reasoning-parser
-  - qwen3
-  env:
-    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: '0'
-  pre_start_argv:
-  - vllm-hcu-apply-patches
-  placement:
-    language: starlark
-    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
-      : gpu.count, \"SP_DEGREE\": 1}\n"
-  api:
-    health_endpoint: /health
-    operations:
-    - type: openai.chat
-      endpoint: /v1/chat/completions
-      mode: stream
 - name: bf16-vllm-nvidia-general
   display_name_zh_cn: Ampere 及以上 · BF16
   display_name_en: Ampere+ · BF16
@@ -205,6 +163,48 @@ specs:
   # 1024 against 128 blocks; with 64 the engine started and answered.
   - --max-num-seqs
   - '64'
+  api:
+    health_endpoint: /health
+    operations:
+    - type: openai.chat
+      endpoint: /v1/chat/completions
+      mode: stream
+- name: bf16-vllm-hygon-b19083d0
+  display_name_zh_cn: K100 / BW · BF16
+  display_name_en: K100 / BW · BF16
+  scenario: balanced
+  engine: vllm
+  image: gpuworks/gpuworks-runner:dtk26.04-vllm0.18.1-r2
+  weights:
+    quantization: bf16
+    sources:
+    - huggingface:
+        repo_id: Qwen/Qwen3.5-9B
+        revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
+    - modelscope:
+        repo_id: Qwen/Qwen3.5-9B
+        revision: 460979c3d11864dd16408d860ac930a360a2fac2
+  weight_bytes: 19329394438
+  gpus:
+    vendor: hygon
+    name: (^|[^A-Za-z0-9])(?:K100(?:[_ -]?AI)?|BW(?:[_ -]?[0-9]+)?)([^A-Za-z0-9_-]|$)
+  args:
+  - --dtype
+  - auto
+  - --trust-remote-code
+  - --enable-auto-tool-choice
+  - --tool-call-parser
+  - qwen3_coder
+  - --reasoning-parser
+  - qwen3
+  env:
+    VLLM_HCU_USE_CUSTOM_QUANTIZATION_GEMM: '0'
+  pre_start_argv:
+  - vllm-hcu-apply-patches
+  placement:
+    language: starlark
+    resolver: "def resolve(gpu):\n    return {\"GPU_COUNT\": gpu.count, \"TP_SIZE\"\
+      : gpu.count, \"SP_DEGREE\": 1}\n"
   api:
     health_endpoint: /health
     operations:

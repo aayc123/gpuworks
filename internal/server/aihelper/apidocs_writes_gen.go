@@ -125,7 +125,7 @@ var writeRouteDocs = map[string]string{
 
 	"POST /api/v1/batches/{}/cancel": "取消任务，返回带 `cancelling` 状态的任务对象；只有 `validating` 和 `in_progress` 的任务可以取消（对象的 `cancellable` 为 `true`），已结束的或正在 `finalizing`（写结果文件）的任务返回 409 `BATCH_NOT_CANCELLABLE`",
 
-	"POST /api/v1/benchmarks": "创建评测任务；可选 `priority_class`：每个请求向网关请求的请求优先级类（不区分大小写），只有从 server 发压测托管部署时可以指定，否则 400 `BENCHMARK_PRIORITY_CLASS_GATEWAY`，类不存在 400 `PRIORITY_CLASS_NOT_FOUND`，非管理员指定 403；任务对象原样返回它（未指定时省略），逐请求明细的 `priority_class` 是网关实际使用的类；`tokenizer_ref` 指向文件时，从 server 发压只能是 `tokenizers/import` 返回的路径，从节点发压只能是该节点上的绝对路径，否则 400 `BENCHMARK_TOKENIZER_NOT_MANAGED`（参数 `tokenizer_ref`）；与未结束的评测冲突时按 `conflict_policy` 处理，见[评测冲突与排队](#评测冲突与排队)",
+	"POST /api/v1/benchmarks": "创建评测任务；可选 `priority_class`：每个请求向网关请求的请求优先级类（不区分大小写），只有从 server 发压测托管部署时可以指定，否则 400 `BENCHMARK_PRIORITY_CLASS_GATEWAY`，类不存在 400 `PRIORITY_CLASS_NOT_FOUND`，非管理员指定 403；任务对象原样返回它（未指定时省略），逐请求明细的 `priority_class` 是网关实际使用的类；`tokenizer_ref` 指向文件时，从 server 发压只能是 `tokenizers/import` 返回的路径，从节点发压只能是该节点上的绝对路径，否则 400 `BENCHMARK_TOKENIZER_NOT_MANAGED`（参数 `tokenizer_ref`）；`search` 没有 `request_rates`（按并发发压）却设了只对按到达率发压生效的 `burstiness`、`max_in_flight` 或 `point_duration_s` 时 400 `BENCHMARK_LOAD_FIELD_NOT_APPLICABLE`（参数 `field`、`load_model`），什么都不写；与未结束的评测冲突时按 `conflict_policy` 处理，见[评测冲突与排队](#评测冲突与排队)",
 
 	"POST /api/v1/benchmarks/datasets/import": "导入评测数据集（JSONL，最大 5 MiB）。每行可以是纯文本、`{\"prompt\":...}`、消息数组或 `{\"messages\":...}`，都转成消息格式返回；返回的数据集原样放进创建评测的 `dataset`（创建评测的请求体上限 15 MiB）。返回会超过 15 MiB 减 256 KiB 时不返回数据集，回 400 `BENCHMARK_DATASET_TOO_LARGE`（`params.bytes` 为转换后的字节数，`limit` 为上限，`samples` 为样本数），保证导入成功的数据集一定能创建评测",
 
@@ -385,6 +385,8 @@ var writeRouteDocs = map[string]string{
 
 	"PUT /api/v1/apikeys/{}/scope": "修改未吊销 key 的可调用范围，`{\"all_deployments\":bool,\"deployment_ids\":[...]}`，`all_deployments` 必填，校验同创建；返回更新后的 key（同列表项）。下一次请求起生效；未知或已吊销的前缀返回 404 `API_KEY_NOT_FOUND`",
 
+	"PUT /api/v1/auth/display-name": "设置当前账号自己的显示名：`{display_name}`，返回与 `auth/me` 相同的结构；只对没有链接外部身份的账号开放",
+
 	"PUT /api/v1/data-retention": "整体替换设置并立即生效（ux.db 的上限立即改，清理与按天汇总立即跑一轮）。body 必须给全 `value` 的每个字段，缺字段 400 `FIELD_INVALID`，多余字段 400 `REQUEST_FIELD_UNKNOWN`（`field`）；超出 `limits`、按天保留短于按小时、时区不存在时 400 `FIELD_INVALID`（`field`、`detail`）且不写入。改短的部分在后台分批删除。返回同 GET。`PUT /settings/data_retention` 回 400 `SETTING_HAS_OWN_ROUTE`，`GET /settings` 不含它",
 
 	"PUT /api/v1/deployments/{}": "编辑部署。**要点**：请求体是完整的 draft（`GET /api/v1/deployments/{id}/draft`，含环境变量，AI 助手读不到），只改一项时用对应的子接口：副本数 `PUT .../replicas`，健康检查、路由、出让策略、调度需求等各有 `PUT .../<项>`。提交改过的 draft 与 `base_revision`，`?dry_run=1` 只返回变更计划。启动配置的变化按 `apply`（`rolling`/`all`/`none`）替换实例；省略 `apply` 时按计划的 `default_apply` 执行，先用 `?dry_run=1` 查看。见[编辑部署](#编辑部署)。随编辑启动或加副本会超出租户的[计数上限](#计数上限)时 409 `LIMIT_EXCEEDED`，什么都不写。",
@@ -474,4 +476,6 @@ var writeRouteDocs = map[string]string{
 	"PUT /api/v1/updates/channel": "切换更新渠道 `{\"channel\":\"release\"|\"nightly\"}`：写入 `server.yaml` 的 `update_channel` 并立即生效，返回 `{channel}`；没有 server.yaml 时 409 `UPDATE_CHANNEL_READ_ONLY`，其他值 400 `UPDATE_CHANNEL_INVALID`，版本类型没有在线渠道时 409 `UPDATE_NO_CHANNEL`",
 
 	"PUT /api/v1/usage-report/enabled": "加入或退出 `{\"enabled\":true|false}`：写入 `server.yaml` 的 `usage_report`（加入时删除该键）并立即生效，返回状态。没有 server.yaml 时 409 `USAGE_REPORT_READ_ONLY`，缺少、为 null 或请求体不是合法 JSON 时 400 `USAGE_REPORT_INVALID`，不是布尔值时 400 `REQUEST_FIELD_TYPE`（`params.field` 为 `enabled`）",
+
+	"PUT /api/v1/users/{}/display-name": "设置账号的[显示名](#显示名)：`{display_name}`，`\"\"` 清除。管理员与链接了外部身份的账号也可以改。返回更新后的账号",
 }

@@ -146,12 +146,12 @@ tenant_table_skip='^(tenant_store[a-z_]*|cross_tenant[a-z_]*|tenant_guard[a-z_]*
 # tenantChildTables in internal/server/store/entities_tenant.go) grow with it.
 # acrossTenants, the cross-tenant handle, is a helper of every table: a
 # statement it issues is one of its listed call sites (cross_tenant_sites).
-tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily"
-tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily"
+tenant_handle_tables="users,user_identities,deployments,deleted_deployments,instances,api_keys,batches,batch_files,benchmark_runs,usage_hourly,usage_daily,management_sessions,platform_tokens,sign_in_tickets"
+tenant_handle_types="User,UserIdentity,Deployment,DeletedDeployment,Instance,APIKey,Batch,BatchFile,BenchmarkRun,UsageHourly,UsageDaily,ManagementSession,PlatformToken,SignInTicket"
 # The cross-tenant query builders start their statement on acrossTenants
 # and are listed call sites themselves; a chain from one is the handle's.
 tenant_handle_across_builders="apiKeyByPrefix,liveInstancesQuery,ledgerDeploymentsQuery,yieldEventsQuery,recentScheduleEventsQuery,residencyBoundaryQuery,residencyRemovedQuery,residencyWindowQuery,residencyPriorQuery,activityReplayQuery,historyKindQuery,openBenchmarkRunsQuery,queuedBenchmarkRunsQuery"
-tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,credentialOwners,credentialOwnerLinks,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders"
+tenant_handle_helpers="users,identities,tenantUsers,tenantIdentities,tenantDeployments,tenantInstances,tenantDeletedDeployments,tenantAPIKeys,keys,tenantBatches,tenantBatchFiles,batches,batchFiles,tenantBenchmarkRuns,benchmarkRuns,tenantUsageDays,usageDayRows,usageIn,acrossTenants,$tenant_handle_across_builders,credentialAccounts,credentialAccountLinks,sessions,platformTokens,tenantSessions,tenantPlatformTokens"
 tenant_handle_child_tables="deployment_node_requirements,lifecycle_schedules,instance_events,instance_model_files,api_key_deployments,batch_metadata,benchmark_points,notice_reads"
 tenant_handle_child_types="DeploymentNodeRequirement,LifecycleSchedule,InstanceEvent,InstanceModelFile,APIKeyDeployment,BatchMetadata,BenchmarkPoint,NoticeRead"
 tenant_handle_child_helpers="DeploymentNodeRequirement:acrossTenants,DeploymentNodeRequirement:requirementsOf,LifecycleSchedule:acrossTenants,LifecycleSchedule:schedulesOf,InstanceEvent:acrossTenants,InstanceEvent:eventsUnder,InstanceModelFile:acrossTenants,APIKeyDeployment:acrossTenants,APIKeyDeployment:grantsOf,APIKeyDeployment:grantsUnder,BatchMetadata:metadataOf,BatchMetadata:metadataUnder,BatchMetadata:acrossTenants,BenchmarkPoint:pointsOf,BenchmarkPoint:acrossTenants,NoticeRead:noticeReadsOf,NoticeRead:acrossTenants$(printf '%s' "$tenant_handle_across_builders" | tr ',' '\n' | sed 's/^/,InstanceEvent:/' | tr -d '\n')"
@@ -468,7 +468,8 @@ measure() {
     ;;
   store_credential_owner_reads)
     # ADR 0094 decision 4: the account behind a credential read in the
-    # default tenant until the credential stores its tenant.
+    # default tenant because the credential does not store its tenant. Every
+    # credential names its tenant now, so the count stays at 0.
     store_prod_files | grep -v '/tenant_store\.go$' \
       | xargs grep -hE 'credentialOwner(s|Links)\(' 2>/dev/null \
       | grep -vE '^[[:space:]]*//' | grep -c . || true
@@ -670,11 +671,15 @@ measure() {
       | grep -v '_test\.go' | grep -c . || true
     ;;
   files_over_600)
-    go_prod_files | while IFS= read -r f; do wc -l < "$f"; done \
-      | awk '$1 > 600 {n++} END {print n+0}'
+    # One wc per batch of files, not per file; its per-batch "total" lines
+    # are dropped (LC_ALL=C: GNU wc translates the word).
+    go_prod_files | tr '\n' '\0' | LC_ALL=C xargs -0 wc -l \
+      | awk '$2 != "total" && $1 > 600 {n++} END {print n+0}'
     ;;
   milestone_named_files)
-    go_prod_files | while IFS= read -r f; do
+    # A name can only match if its path holds a letter of [msgp] followed by
+    # a digit; the per-file test below runs on those alone.
+    go_prod_files | grep -E '[msgp][0-9]' | while IFS= read -r f; do
       b=$(basename "$f")
       if echo "$b" | grep -qE '(^|[^0-9a-z])[msgp][0-9]{1,2}([^0-9a-z]|$)'; then
         echo "$f"
@@ -768,6 +773,14 @@ measure() {
     # IsLocalAdmin), which are the two counted.
     grep -rnE '\b[A-Za-z_.]*[Rr]ole *(==|!=) *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)\b)|("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *(==|!=) *[A-Za-z_.]*[Rr]ole\b|\bcase +("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))( *,[^:]*)? *:|EqualFold\([^)]*[Rr]ole[^)]*, *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin))\)|EqualFold\( *("admin"|[A-Za-z_.]*([Aa]dminRole|RoleAdmin)) *,[^)]*[Rr]ole[^)]*\)' internal/server --include='*.go' 2>/dev/null \
       | grep -v '_test\.go:' | grep -v '^internal/server/auth/action_ceiling\.go:' | grep -c . || true
+    ;;
+  peer_transfer_codeless_failure_writes)
+    # Calls that end a peer copy (a model row parked at download_required, an
+    # image row failed) through the store writers that take no
+    # transfer_error_code (ADR 0067): a new ending passes its outcome code
+    # through SetModelSyncDownloadRequiredCode or FailImageSyncIfActiveCode.
+    grep -rnE '\.(SetModelSyncDownloadRequired|FailImageSyncIfActive)\(' internal pkg cmd --include='*.go' 2>/dev/null \
+      | grep -v '_test\.go:' | grep -c . || true
     ;;
   published_tags_outside_grammar)
     # Published runner tags outside the release tag grammar. The image
@@ -895,12 +908,18 @@ neutralize_known_tokens() {
 }
 
 process_name_hits() {
-  { go_prod_files; ui_prod_files; } | while IFS= read -r f; do
+  # The neutralizer only replaces matches with text that cannot match (no
+  # digit, or a digit right after "_" as in TESLA_P40), so a file with no raw
+  # match has no hit after it either: one grep -l picks the
+  # files worth the per-file pass, in the same order.
+  { go_prod_files; ui_prod_files; } | tr '\n' '\0' \
+    | xargs -0 grep -lE '(^|[^0-9A-Za-z_])[MSGP][0-9]{1,2}(\.[0-9])?([^0-9A-Za-z_]|$)' 2>/dev/null \
+    | while IFS= read -r f; do
     neutralize_known_tokens "$f" < "$f" \
       | grep -nE '(^|[^0-9A-Za-z_])[MSGP][0-9]{1,2}(\.[0-9])?([^0-9A-Za-z_]|$)' 2>/dev/null \
       | sed "s|^|$f:|"
   done
-  go_prod_files | while IFS= read -r f; do
+  go_prod_files | grep -E '[msgp][0-9]' | while IFS= read -r f; do
     b=$(basename "$f")
     if echo "$b" | grep -qE '(^|[^0-9a-z])[msgp][0-9]{1,2}([^0-9a-z]|$)'; then
       echo "$f:0:filename carries a process label"

@@ -96,6 +96,7 @@
 - `pluginbridge`：把 `extpkg`、`pushstate` 与 `pluginhost` 接成插件宿主：启动时校验已安装的包并读入推送状态，运行时启动已启用的常驻插件，按启动时校验的包认定推送方，承担 `/api/v1/plugins` 的安装、启用、停用与卸载；`app` 的内置模块 `plugins` 只做装配。
 - `featuregate`：功能可用性的叶子包（只依赖 `messages`）：功能键、四种可用性（完整、只读、锁定、隐藏）与预先构造的拒绝；扩展路由与控制台清单经它询问扩展模块提供的功能来源，社区路径从不查询。
 - `accounts`：经外部身份到达的账号规则（[ADR 0085](../adr/0085-external-identity-connectors.md)）：身份源归哪个扩展（`Registry`）、经来源登录时找或建账号（按 `auth.external.provision`）、连接器能对本来源的账号做什么；管理员不受连接器管辖，由 store 在写入的事务里检查。只经本包声明的窄接口 `Store` 读写，`app` 把 `*store.Store` 适配给它并把 store 的错误转成码；编译模块经 `app.Host.Accounts()` 拿到它。
+- `displayname`：账号显示名的唯一规则（[ADR 0135](../adr/0135-account-display-name-and-sign-in-without-provisioning.md)）：去掉首尾空白，之后有效 UTF-8、不超过 128 个字符、不含控制字符；叶子包，不依赖本仓库。store 的每条写入与 `accounts` 对连接器 profile 的校验都经它。
 - `holdpass`：扩展模块请求的调度保持重新应用（`Host.ReapplySchedulingHolds`）：合并请求，两次全表写事务之间有下限间隔，失败退避重试；只依赖标准库，由 app 作为只在 leader 上的工作者接进 `businessWorkerPlan`。
 - `leaderterm`：后台工作者的归属（只在 leader 上 / 每个成员并写明理由，零值被拒绝）与领导任期运行器 `RunTerm`（任期开始时启动、结束时取消并等全部返回）；`Current` 记下正在运行的任期，只在 leader 上的工作者建在 store 的任期视图（`store.WithTermContext`）上，它们不带 context 的 store 调用随任期结束，任期结束后最多再跑一个最后写入的期限，失去多数派的成员上等数据库的工作者因此在排空期限内返回；只依赖标准库，不知道领导如何观察，由 app 交给今天的控制器监督（[ADR 0109](../adr/0109-member-serving-state.md) 决策 2 末段）。
 - `benchqueue`、`benchexec`：评测排队（[ADR 0124](../adr/0124-benchmark-runs-queue-on-conflict.md)）。`benchqueue` 是叶子包（不依赖本仓库），冲突规则的纯函数：两个运行怎样冲突、未结束的运行里谁可以准入、排在第几、被谁挡住；store 的创建与准入事务和评测的读模型共用它。`benchexec` 拥有准入循环、server 发压执行体、目标快照与逐请求明细的文件格式，由 app 作为 `leaderterm.Leader("benchmarks", …)` 只在 leader 的任期里运行：任期开始时把上一任期留下的运行写失败，以条件更新先占后执行，任期的状态是 `RunTerm` 的局部值、随任期丢弃；取消经当前任期找到执行。
@@ -148,7 +149,7 @@
 
 - `estimate`（显存估算用的模型侧硬件事实，见上）、
 - `modelconfig`（HF 布局 config.json → KV 估算用归一化结构，不绑定 HF/ModelScope 任一提供方）、
-- `topoparse`（NVIDIA/昇腾拓扑解析）、
+- `topoparse`（NVIDIA/昇腾/PPU/昆仑芯/海光拓扑解析）、
 - `enginelog`（引擎日志方言解析与校准，内置 vllm/sglang dialect；原 vllmlog 已并入）、
 - `safetensors`（解析 safetensors 元数据，计算模型权重大小）、
 - `modelrepo`（HF/ModelScope 仓库列举解析，server+agent 共享，支持 `BaseURL` 与带凭据的请求）、
@@ -156,6 +157,7 @@
 - `bench`（评测字典与执行：dataset/loadgen/metrics/report/search；`search.Document` 是 Run 的 search 列的具名类型）、
 - `catalogasset`（目录随带运行时资产校验解包）、
 - `localization`（BCP 47 wire 文本类型）、
+- `pathtrust`（特权步骤依赖一个路径前的检查：目录及其各级上级是否只有可信属主与可信组能改，路径上有没有 POSIX ACL；结果带类型，可信的属主 uid 与组 gid 由调用方给；只依赖标准库与 `golang.org/x/sys/unix`，`internal/securefile` 与 `internal/server/selfinstall` 用它，仓库外构建的模块也用它而不复制，见[扩展](extensions.md#路径信任检查pkgpathtrust)）、
 - `extapi`（插件与 server 之间的线格式：包清单、发布者证书、信任更新与吊销列表、签名信封与规范 JSON、gwx/1 握手与错误、状态推送信封与首批五种推送表的行，以及持久化版本标记比较；是只用标准库的独立公开模块，根 `go.mod` 用 `replace` 指向它，`make test-extapi` 跑它的测试；`testdata/golden` 冻结线格式，已发布的黄金文件只增不改）。
 
 `internal/` 顶层共享：
