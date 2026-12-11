@@ -186,19 +186,21 @@ func wantFirstRequest(t *testing.T, item runnableExample) sentRequest {
 	return want
 }
 
-// pythonSnippetRunner runs each snippet in turn, in the current directory and
+// pythonSnippetRunner runs each snippet in turn, in its own directory and
 // with its own API key, and prints the error of each one that raised.
 const pythonSnippetRunner = `
 import contextlib, io, json, os, sys
 
+root = os.getcwd()
 with open(sys.argv[1], encoding="utf-8") as snippets:
     failed = {}
     for key, source in json.load(snippets).items():
+        os.chdir(os.path.join(root, key))
         os.environ["GPUWORKS_API_KEY"] = key
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 exec(compile(source, key, "exec"), {"__name__": "__main__"})
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             failed[key] = f"{type(exc).__name__}: {exc}"
 print(json.dumps(failed))
 `
@@ -217,16 +219,21 @@ func TestBuiltinPythonExamplesSendTheRequestTheyState(t *testing.T) {
 	server := httptest.NewServer(endpoint)
 	defer server.Close()
 
-	// The snippets run where the files they upload are.
+	// Each snippet gets its own input fixtures and output files.
 	dir := t.TempDir()
 	snippets := map[string]string{}
 	types := map[string]int{}
 	for index, item := range examples {
-		snippets[fmt.Sprintf("example-%d", index)] = item.example.Python
+		key := fmt.Sprintf("example-%d", index)
+		snippetDir := filepath.Join(dir, key)
+		if err := os.Mkdir(snippetDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		snippets[key] = item.example.Python
 		types[item.example.Request.ContentType]++
 		for _, value := range item.example.Request.Form {
 			if path, upload := strings.CutPrefix(value, "@"); upload {
-				if err := os.WriteFile(filepath.Join(dir, path), []byte(uploadContent(path)), 0o600); err != nil {
+				if err := os.WriteFile(filepath.Join(snippetDir, path), []byte(uploadContent(path)), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
