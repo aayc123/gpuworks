@@ -89,23 +89,16 @@ specs:
   display_name_en: 910B (A2) · BF16
   scenario: balanced
   engine: vllm
-  # This built-in profile started on an Ascend 910B. A separate manual deployment
-  # transcribed a 181-second MP3 (HTTP 200, usage.seconds=181).
+  # This built-in profile started on an Ascend 910B.
   image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
   assets:
   - file: assets/runtime-910b.tar.gz
-    sha256: f9af7ee3154e93cf9ecffcf4a91bc64f8b0f7937cc7ba7f73dd1976fda1bdb19
-    size_bytes: 24717
+    sha256: 8e7f57bc010658c1b4479faca28ae1db0dbb1c18e9acbf4271d6f77f23436a3c
+    size_bytes: 24926
     unpack_to: /opt/gpuworks/qwen3-asr
   pre_start_script: |
     asr_dir=$(python3 /opt/gpuworks/qwen3-asr/prepare.py)
     export PYTHONPATH="$asr_dir${PYTHONPATH:+:$PYTHONPATH}"
-  env:
-    GLOO_SOCKET_IFNAME: 'lo'
-    HF_HUB_OFFLINE: '1'
-    NCCL_SOCKET_IFNAME: 'lo'
-    TRANSFORMERS_OFFLINE: '1'
-    VLLM_HOST_IP: '127.0.0.1'
   weights:
     quantization: bf16
     sources:

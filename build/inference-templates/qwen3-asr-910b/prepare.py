@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 MODULE = Path("/vllm-workspace/vllm/vllm/model_executor/models/qwen3_omni_moe_thinker.py")
+RUNNER_IMAGE = "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1"
 BASE_SHA256 = "e4e828e78b884568ab94260b51dffb59109b97fd8786cfdb86ba2e0ebdae9d51"
 PATCHED_SHA256 = "86d9c813e21e874e534d9f238c2c61b018e38a8116fa0039057a3c6e7d088fc6"
 
@@ -34,7 +35,12 @@ def verify(path, expected):
 
 def prepare(source):
     bundle = Path(__file__).resolve().parent
-    verify(source, BASE_SHA256)
+    try:
+        verify(source, BASE_SHA256)
+    except (FileNotFoundError, ValueError) as error:
+        raise ValueError(
+            f"当前镜像中的 vLLM 源码与 Qwen3-ASR 910B 补丁不匹配，请选择模板镜像 {RUNNER_IMAGE}"
+        ) from error
     payload = bundle / "payload" / source.name
     verify(payload, PATCHED_SHA256)
     directory = Path(tempfile.mkdtemp(prefix="qwen3-asr-npu.", dir="/tmp"))

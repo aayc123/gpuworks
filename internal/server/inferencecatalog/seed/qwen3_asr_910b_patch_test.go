@@ -19,6 +19,9 @@ func TestQwen3ASR910BPatchRunsEager(t *testing.T) {
 		}
 		for _, spec := range model.Specs {
 			if spec.Name == "bf16-vllm-ascend-2b6b20ba" {
+				if spec.Image != "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1" {
+					t.Fatalf("unexpected default 910B vLLM image: %s", spec.Image)
+				}
 				if !slices.Contains(spec.Args, "--enforce-eager") {
 					t.Fatalf("patched 910B audio encoder requires --enforce-eager for transcription: %v", spec.Args)
 				}

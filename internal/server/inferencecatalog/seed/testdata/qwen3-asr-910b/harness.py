@@ -54,8 +54,14 @@ class PatchTests(unittest.TestCase):
             self.assertEqual(Path(resolved.strip()), staged / MODULE.name)
             self.assertEqual((staged / MODULE.name).read_bytes(), payload.read_bytes())
             source.write_bytes(b"unexpected source")
-            with self.assertRaisesRegex(ValueError, "checksum"):
-                prepare(source)
+            image = "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1"
+            for missing in (False, True):
+                with self.subTest(missing=missing):
+                    if missing:
+                        source.unlink()
+                    with self.assertRaises(ValueError) as caught:
+                        prepare(source)
+                    self.assertIn(image, str(caught.exception))
 
     def test_convolution(self):
         import torch
