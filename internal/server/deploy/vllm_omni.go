@@ -31,7 +31,7 @@ func vllmOmniUsesStageTP(image string, p Params) bool {
 	if !isVLLMOmniLaunch(p.TemplateArgs) && !isVLLMOmniLaunch(p.ExtraArgs) {
 		return false
 	}
-	return vllmOmniHasStageFlags(image, p.CatalogEngineVersion)
+	return vllmOmniHasStageFlags(image, p.ImageCapabilities.EngineVersion)
 }
 
 func vllmOmniHasStageFlags(image, catalogVersion string) bool {
@@ -42,7 +42,7 @@ func vllmOmniHasStageFlags(image, catalogVersion string) bool {
 // validateOmniSleep checks the effective command, including a recognized manual invocation.
 // Template wrappers such as MOSS forward the engine-mode argv to vllm serve.
 func validateOmniSleep(input ResolveLaunchInput, launch ResolvedLaunch) error {
-	if input.Engine.Name() != EngineVLLM || !vllmOmniHasStageFlags(input.Image, input.Params.CatalogEngineVersion) {
+	if input.Engine.Name() != EngineVLLM || !vllmOmniHasStageFlags(input.Image, input.Params.ImageCapabilities.EngineVersion) {
 		return nil
 	}
 	args := LaunchEngineArgs(EngineVLLM, launch)

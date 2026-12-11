@@ -91,7 +91,7 @@ func (s *Service) evaluateRanks(env evaluateRankEnv) bool {
 			ModelMount: modelMount, ComponentMounts: componentMounts,
 			ServedName: servedName, Sleepable: req.Sleepable, PriorityScheduling: requestsPriorityScheduling(req), YieldPolicy: requestYield(req.YieldPolicy),
 			MasterAddr: req.MasterAddr, MasterPort: req.MasterPort,
-			VRAMLimitBytes: int64(req.VRAMLimitGiB * (1 << 30)), PartitionBackend: req.PartitionBackend,
+			VRAMLimitBytes: requestVRAMLimitBytes(req), PartitionBackend: req.PartitionBackend,
 			RuntimeImageCached: nodeImageCached, APIContract: rankSelection.APIContract,
 			ModelRules: store.SourceRules{Pinned: store.StoragePins(req.NodeRequirements), SaveTo: s.previewSaveToStorageID(req.ModelSource, model, rankNode)},
 		})
@@ -179,7 +179,8 @@ func (s *Service) evaluateRankFallback(env evaluateRankEnv) bool {
 		TemplateEnv: templateEnv, ExtraArgs: userExtraArgs,
 		Arch: arch, ArchID: archID, Vendor: vendor, ModelType: model.Arch,
 	}
-	params.ImageKV, params.CatalogEngineVersion = planning.ImageLaunchFacts(s.d.Store, env.rankSelection.Image)
+	params.ImageCapabilities = planning.ImageCapabilitiesOf(s.d.Store, env.rankSelection.Image)
+	params.ImageKV = params.ImageCapabilities.KVOffload
 	res, launchWarnings, resolveErr := resolveRequestLaunch(deploy.ResolveLaunchInput{
 		StartTimeoutSec: req.StartTimeoutSec, DefaultStartTimeoutSec: s.d.Store.DeploymentPolicy().StartTimeoutSec, TemplateStartTimeoutSec: selection.startTimeoutSec(),
 		Engine: eng, Params: params, Image: env.rankSelection.Image,

@@ -135,7 +135,8 @@ func verifyTemplateLaunch(st *store.Store, dep *store.Deployment, instance store
 	request.StartTimeoutSec = 0
 	request.DefaultStartTimeoutSec = desired.StartTimeoutSeconds
 	request.Source.Image = in.Image
-	request.ImageKV, request.CatalogEngineVersion = planning.ImageLaunchFacts(st, in.Image)
+	request.ImageCapabilities = planning.ImageCapabilitiesOf(st, in.Image)
+	request.ImageKV = request.ImageCapabilities.KVOffload
 	request.ModelMount = desired.ModelMount
 	request.Topology.NNodes = 1
 	request.MetricsPort = desired.MetricsPort

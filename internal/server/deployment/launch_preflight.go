@@ -12,8 +12,8 @@ import (
 // evaluate shows it and create persists it.
 type rankImageResolver func(*store.Node) string
 
-// imageFactsResolver reads the launch facts for each rank's effective image.
-type imageFactsResolver func(image string) (deploy.ImageKVOffload, string)
+// imageCapabilitiesResolver applies the selected image's own declarations to each rank.
+type imageCapabilitiesResolver func(image string) deploy.ImageCapabilities
 
 // preflightCreateRuntimes replays the launch of every rank on its own node
 // before any model, image or deployment write, with the image that rank
@@ -22,7 +22,7 @@ type imageFactsResolver func(image string) (deploy.ImageKVOffload, string)
 // avoid fail the create atomically. Warnings are for evaluate and are dropped
 // here. An unpinned node (automatic placement) has no runtime yet, so the
 // checks that depend on one wait for the controller.
-func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, imageFacts imageFactsResolver) error {
+func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[string]any, components []deploy.ComponentBinding, modelMount string, pinned *store.Node, distNodes []*store.Node, pdReq *pdRequest, imageFor rankImageResolver, capabilities imageCapabilitiesResolver) error {
 	resolve := func(input deploy.ResolveLaunchInput, node *store.Node, context string) error {
 		if node != nil {
 			input.Params.RuntimeDriver = node.RuntimeDriver
@@ -34,8 +34,9 @@ func preflightCreateRuntimes(base deploy.ResolveLaunchInput, rawOverrides map[st
 				input.Image = image
 			}
 		}
-		if imageFacts != nil {
-			input.Params.ImageKV, input.Params.CatalogEngineVersion = imageFacts(input.Image)
+		if capabilities != nil {
+			input.Params.ImageCapabilities = capabilities(input.Image)
+			input.Params.ImageKV = input.Params.ImageCapabilities.KVOffload
 		}
 		if _, _, err := resolveRequestLaunch(input, rawOverrides, components, modelMount); err != nil {
 			if context == "" {

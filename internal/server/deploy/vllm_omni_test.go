@@ -152,7 +152,7 @@ func TestVLLMOmniGlobalSleep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := ResolveLaunchInput{
 				Engine: vLLMEngine{}, Image: "registry.example/runner:custom",
-				Params: Params{AssignedGPUs: 1, APIPort: 30000, TemplateArgs: tc.args, Sleepable: tc.sleepable, CatalogEngineVersion: tc.version},
+				Params: Params{AssignedGPUs: 1, APIPort: 30000, TemplateArgs: tc.args, Sleepable: tc.sleepable, ImageCapabilities: ImageCapabilities{EngineVersion: tc.version}},
 			}
 			if tc.manual != "" {
 				input.ContainerOverrides = ContainerOverrides{CommandMode: "manual", CmdDisplay: tc.manual}

@@ -1422,7 +1422,15 @@ var migrations = []migration{
 	{Version: 295, Name: "user_display_name", Apply: addUserDisplayName},
 	{Version: 300, Name: "pushed_state_count_limits", Apply: createCountLimitTable},
 	{Version: 301, Name: "instance_replaces", Apply: addInstanceReplaces},
+	{Version: 302, Name: "image_dgpu_memory_quota", Apply: migrateImageDGPUMemoryQuota},
 	{Version: 310, Name: "credential_tenants", Apply: addCredentialTenants},
+	{Version: 311, Name: "cluster_generation", Apply: addClusterGeneration},
+	{Version: 312, Name: "batch_file_sha256", Apply: addBatchFileSHA256},
+	{Version: 313, Name: "debug_session_records", Apply: createDebugSessionRecords},
+	{Version: 314, Name: "model_files_node_index", Apply: createModelFileNodeIndex},
+	{Version: 315, Name: "image_nodes_node_index", Apply: createImageNodeNodeIndex},
+	{Version: 316, Name: "node_host_system_uuid_index", Apply: addNodeHostSystemUUIDIndex},
+	{Version: 317, Name: "pushed_state_tenant_capacity", Apply: createTenantCapacityTable},
 }
 
 // modelFileNetworkColumns are the columns migrations 76 and 77 added to

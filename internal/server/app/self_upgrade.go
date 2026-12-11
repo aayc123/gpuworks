@@ -83,6 +83,12 @@ func (s *serverSettings) InstallDir() string {
 }
 
 func (s *serverSettings) SelfUpgradeBlocker() string {
+	// A member is upgraded with the cluster's ordered upgrade, never by
+	// itself; an automatic check on a cluster only reports (ADR 0120
+	// decision 6.2).
+	if s.clusterMember {
+		return "cluster_member"
+	}
 	_, blocker := s.installLayout()
 	return blocker
 }
@@ -127,6 +133,17 @@ func (s *serverSettings) ReleaseRefusedByData(release, builtAt string) error {
 		return fmt.Errorf("read the version markers before switching to %s: %w", release, err)
 	}
 	return datafloor.CheckRelease(markers, target)
+}
+
+// RaiseDataFileTenancy raises this member's data files' tenancy records,
+// so a release older than them refuses the files as ReleaseRefusedByData
+// refuses it the database (ADR 0136 decision 8.2). Nothing to raise before
+// serve has opened them.
+func (s *serverSettings) RaiseDataFileTenancy(version int) error {
+	if s.dataFileTenancy == nil {
+		return nil
+	}
+	return s.dataFileTenancy(version)
 }
 
 func (s *serverSettings) Upgrade(ctx context.Context, archive io.Reader, by string, target dto.ServerUpgradeSelection) (dto.ServerUpgradeStarted, error) {

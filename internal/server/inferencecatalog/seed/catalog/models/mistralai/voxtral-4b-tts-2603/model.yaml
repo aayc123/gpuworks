@@ -45,6 +45,8 @@ specs:
     - type: openai.audio.speech
       endpoint: /v1/audio/speech
       mode: sync
+      example_input:
+        voice: casual_female
       inputs:
       - name: voice
         kind: select
@@ -88,6 +90,8 @@ specs:
     - type: openai.audio.speech
       endpoint: /v1/audio/speech
       mode: sync
+      example_input:
+        voice: casual_female
       inputs:
       - name: voice
         kind: select

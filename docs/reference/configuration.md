@@ -34,7 +34,7 @@ listen:                    # 示例地址：管理网 192.0.2.10、节点网 198
   agent:                   # 节点接入；不写则同 console
     - 192.0.2.10:8800
     - 198.51.100.10:8800
-  gateway:                 # 推理 API /v1；不写则同 console
+  gateway:                 # 推理 API /v1 与部署地址 /serve/；不写则同 console
     - 203.0.113.10:8800
 data_dir: /opt/gpuworks/server/data
 log:
@@ -61,7 +61,7 @@ auth:
 |---|---|---|---|
 | `listen.console` | 首启检测 | Web 控制台与管理 API 的 `IP:端口` 列表 | `--addr`（替换整个 listen 节，所有功能用这一个地址） |
 | `listen.agent` | 同 console | agent 长连接、安装脚本、agent 下载；安装命令指向这里 | 同上 |
-| `listen.gateway` | 同 console | OpenAI 兼容 `/v1` | 同上 |
+| `listen.gateway` | 同 console | OpenAI 兼容 `/v1` 与部署地址 `/serve/<服务名>/` | 同上 |
 | `data_dir` | `./data` | 数据库、master.key、指标与日志库、推理目录包等 | `--data`（数据库路径另可 `--db`） |
 | `log.file` / `max_size` / `keep` | `<data>/logs/gpuworks-server.log`、10MB、20 | 服务自身日志的文件与轮转（`max_size` 用 KB/MB/GB，1024 进制）；留空的项取默认值 | `--log-file`、`--log-max-size`、`--log-keep` |
 | `log.level` | info | 日志级别：`debug` / `info` / `warn` / `error`，其他值按 info | `--log-level` |
@@ -136,7 +136,7 @@ peer_relay:
 - 相同 `IP:端口` 合并成一个监听、按路径分流；某地址不承载的功能返回 404：
   - 控制台：Web UI、`/api/v1/*`（不含 `/api/v1/agent/connect`）、playground；
   - 节点接入：`/api/v1/agent/connect`、`/install.sh`、`/dl/*`；
-  - 推理 API：`/v1`、`/v1/*`；
+  - 推理 API：`/v1`、`/v1/*`，以及部署地址 `/serve/*`；
   - `/healthz` 所有监听都应答。
 - 首次启动时 `listen` 为空：按默认路由检测本机地址（没有默认路由则取第一个处于 up 状态、非回环、非虚拟网卡且非链路本地的 IPv4），
   以 `<IP>:8800` 写回文件；仍找不到就启动失败，提示安装时用 `--addr` 指定。
@@ -153,6 +153,18 @@ peer_relay:
 - nohup 安装：在服务器上执行 `gpuworks restart --dir <安装目录>`。
 
 改错地址导致连不上控制台时，直接编辑 `server.yaml` 再 `gpuworks restart`；本机 `127.0.0.1` 始终可用。
+
+控制面集群的成员上，保存与「立即重启」都回 409 `SERVER_SETTING_PER_MEMBER`：监听地址和重启是每个成员自己的，要在该成员的主机上改它的 `server.yaml`，再逐台重启成员（见[控制面集群的行为与边界](../explanation/control-plane-cluster.md#边界)）。
+
+### 控制面集群上的更新与出站设置
+
+`update_channel`、`auto_check_updates`、`usage_report`、`outbound_restrict_private_hosts` 与 `outbound_allow_private_hosts` 在控制面集群上是全集群一份，存在复制数据库里，不读各成员的 `server.yaml`：
+
+- 集群里还没有某一项时，当时的 leader 用它自己 `server.yaml` 里的值写入（新建的集群由创建它的成员写入），已有的项不覆盖。写入之前，每个成员按自己的 `server.yaml` 生效。
+- 设置页对这几项的修改经任何成员保存都写进复制库，不改任何成员的 `server.yaml`；保存它的成员立即生效，其余成员最多 5 秒后跟上。读不到复制库时沿用正在生效的值。
+- 成员启动时，自己 `server.yaml` 里的值与集群的不同时，日志记一行 `WARN` 的 `server.yaml settings differ from the cluster's`，`settings` 列出不同的键（不含值）；这时生效的是集群的值。
+- 出站策略全集群一份，所以每个成员都要能经同一个代理出网，内网放行名单对每个成员都成立。
+- 自动检查在集群上只检查、只提示新版本，不升级任何成员：集群用 `gpuworks cluster upgrade` 升级。
 
 「监听地址」只表示 server 在本机绑定哪些地址；节点、用户和客户端实际用哪个地址连过来是他们自己的
 选择——域名、反代或 NAT 转发到监听地址都可以，server 不关心也不记录。改节点接入监听地址会影响

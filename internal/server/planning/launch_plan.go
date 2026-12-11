@@ -117,8 +117,8 @@ type LaunchRequest struct {
 	RuntimeImageCached *bool
 	// ImageKV is what the launch's image declares about the engine's native
 	// KV offload (ADR 0098). PlanLaunch reads it from the image catalog.
-	ImageKV              deploy.ImageKVOffload
-	CatalogEngineVersion string
+	ImageKV           deploy.ImageKVOffload
+	ImageCapabilities deploy.ImageCapabilities
 	// catalogImage is the launch's image as the catalog has it, nil when the
 	// catalog has no such row. PlanLaunch reads it once (catalogImageLookup)
 	// for every fact of the image the plan needs.
@@ -226,7 +226,13 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 		req.catalogImage = lookupCatalogImage(st, req.Source.Image)
 		req.SiteResources = SiteResourceDefault(st.ContainerResourcePolicy())
 	}
-	req.ImageKV, req.CatalogEngineVersion = req.catalogImage.launchFacts()
+	req.ImageCapabilities = req.catalogImage.capabilities()
+	req.ImageKV = req.ImageCapabilities.KVOffload
+	if refusal := targetLaunchRefusal(deploy.ValidateImageDGPUMemoryQuota(req.Source.Image, req.ImageCapabilities, req.VRAMLimitBytes)); refusal != nil {
+		return LaunchPlan{Output: Output{Result: scheduler.Result{
+			Message: *refusal, Explain: scheduler.Explain{Filters: []scheduler.Reason{*refusal}},
+		}}, Topology: req.Topology, Source: req.Source}, nil
+	}
 	if req.Preview && req.NeedsMetricsPort() {
 		req.MetricsPort = PreviewMetricsPort
 	}
@@ -330,7 +336,7 @@ func launchParams(req LaunchRequest, gpu store.GPU, assigned int, parallel paral
 		Host:               deploy.RuntimeBindHost(req.Node.RuntimeDriver),
 		ImplicitServedName: req.ImplicitServedName,
 		RuntimeDriver:      req.Node.RuntimeDriver, VRAMLimitBytes: req.VRAMLimitBytes, Partitioned: req.PartitionBackend != "", PartitionBackend: req.PartitionBackend,
-		ImageKV: req.ImageKV, CatalogEngineVersion: req.CatalogEngineVersion,
+		ImageKV: req.ImageKV, ImageCapabilities: req.ImageCapabilities,
 	}
 	if params.PD != nil && LoadConfig(req.Model).HasRecurrentLayers() {
 		// A copy: the PD launch is the rank's, shared with the request.
