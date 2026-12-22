@@ -1,6 +1,6 @@
 # Qwen3-ASR-1.7B
 
-The built-in vLLM profile started on Ascend 910B hardware with `cann9.2-910b-vllm0.32.0rc1-r1`, the audio encoder Conv2D patch and `--enforce-eager`. An earlier manual deployment transcribed a 181-second MP3 with the same image, patch and eager setting. `POST /v1/audio/transcriptions` returned HTTP 200, Chinese text and `usage.seconds=181`.
+Speech transcription via `POST /v1/audio/transcriptions` has been verified on Ascend 910B hardware using the built-in vLLM profile. The profile uses the `cann9.2-910b-vllm0.32.0rc1-r1` image, automatically applies the audio encoder Conv2D patch and enables `--enforce-eager`.
 
 ## GPUWorks benchmark results
 

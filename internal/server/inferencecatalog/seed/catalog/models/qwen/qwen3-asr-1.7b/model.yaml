@@ -89,7 +89,6 @@ specs:
   display_name_en: 910B (A2) · BF16
   scenario: balanced
   engine: vllm
-  # This built-in profile started on an Ascend 910B.
   image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
   assets:
   - file: assets/runtime-910b.tar.gz
