@@ -74,7 +74,7 @@ The layers are listed in merge order. Later layers generally override earlier on
 | SGLang | `python -m sglang.launch_server --model-path … --tp-size --pp-size --host --port --served-model-name` (all in the entrypoint; `--served-model-name` as for vLLM) | `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` |
 | callable | `gpuworks-callable` (usually replaced by the template entrypoint); argv contains only template and user arguments. The template places platform facts using variables such as `${MODEL_PATH}`, `${API_HOST}`, and `${API_PORT}` (ADR 0036) | Same as above, with template env merged in |
 
-For single-GPU launches with `--omni` and an image tagged as vLLM-Omni 0.34.0 or later, GPUWorks leaves the default TP to the stage deployment configs. A multi-stage pipeline can set TP per stage in its deploy YAML or with `--stage-overrides`.
+For single-GPU launches with `--omni` on vLLM-Omni 0.34.0 or later, GPUWorks leaves the default TP to the stage deployment configs. The version comes first from the image catalog’s `EngineVersion`, with an unambiguous image-tag version as a fallback. Custom tags and digests therefore work when catalog metadata resolves their engine version. vLLM-Omni 0.34.0 and later do not support global sleep. Do not enable a sleepable deployment or pass the top-level `--enable-sleep-mode` flag. A multi-stage pipeline can set TP per stage in its deploy YAML or with `--stage-overrides`.
 
 All three have a `/dev/shm` baseline of 16 GiB (`shm_bytes` in the engine Profile, delivered through `GET /api/v1/engines`).
 This is only the baseline: the deployment's actual size adds the CPU memory tier on top of it, following the rules in "`/dev/shm` Size".
@@ -494,7 +494,7 @@ For example `docker ps -a --filter label=gpuworks.server=https://gpuworks.exampl
 
 <!-- translation-source-sha256: 06acb1e6fa3992a750086ab5f3a508059db6a93e29da7f766f08e97ab8295c5c ## Layers at a Glance -->
 
-<!-- translation-source-sha256: 558f0000a891e5c49774185aef61281f580fbc982e6a188af813d0a4db84f067 ## Engine Baseline -->
+<!-- translation-source-sha256: 7a23b6045a4ed86b5a429a043af0d0d2d64499e4cf5c5c11e5340dfb7bfcd9ae ## Engine Baseline -->
 
 <!-- translation-source-sha256: 9182790a3584e17825946558804ae1cd8b359c45ed587d55eed89ba31d31ccbf ## Parameter Dictionary -->
 

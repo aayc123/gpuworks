@@ -472,10 +472,34 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(sleepErr)
 	}
 	next.Sleepable = req.Sleepable
+	launchInputsChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
+		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image || next.Sleepable != dep.Sleepable
+	var nonSingleFitErr error
+	if launchInputsChanged && (shape != deploymentShapeSingle || next.Sleepable) {
+		// A multi-node or PD deployment has named ranks, so judge the edited
+		// configuration on those nodes as a create does. A sleepable edit is
+		// also checked before host backing so Omni's launch incompatibility
+		// remains the first refusal on single-node deployments.
+		fitErr := a.deployments().CheckStoredCanEverFit(ctx, &next, nextReqs)
+		if deployment.IsOmniGlobalSleepRefusal(fitErr) {
+			return bad(fitErr)
+		}
+		if shape != deploymentShapeSingle {
+			nonSingleFitErr = fitErr
+		}
+	}
 	// Sleep is judged on the host memory behind it, as a create is: refused,
 	// not saved and restarted into an engine the kernel kills.
 	if err := a.deployments().CheckEditSleepHostBacking(engine.Name(), req, launch.Quick, dep, node); err != nil {
 		return nil, nil, useCaseStatus(err), err
+	}
+	if nonSingleFitErr != nil {
+		var refused *messages.ProductError
+		var unresolved *planning.LaunchResolveError
+		if errors.As(nonSingleFitErr, &refused) || errors.As(nonSingleFitErr, &unresolved) {
+			return bad(nonSingleFitErr)
+		}
+		return internal(nonSingleFitErr)
 	}
 	// A yield policy that gives way needs the sleep it gives way by, as on
 	// create (planning.YieldPolicyRefusal); the policy is changed on its own

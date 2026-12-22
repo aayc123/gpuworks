@@ -36,7 +36,7 @@ func vllmOmniUsesStageTP(image string, p Params) bool {
 
 func vllmOmniHasStageFlags(image, catalogVersion string) bool {
 	version := ImageEngineVersion("vllm-omni", image, catalogVersion)
-	return version != "" && compareVersion(version, "0.34.0") >= 0
+	return EngineVersionAtLeast(version, "0.34.0")
 }
 
 // validateOmniSleep checks the effective command, including a recognized manual invocation.

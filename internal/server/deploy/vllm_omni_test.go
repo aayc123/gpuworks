@@ -143,6 +143,8 @@ func TestVLLMOmniGlobalSleep(t *testing.T) {
 		reject        bool
 	}{
 		{name: "sleepable deployment", version: "0.34.0", args: []string{"--omni"}, sleepable: true, reject: true},
+		{name: "later Omni release", version: "0.35.0", args: []string{"--omni"}, sleepable: true, reject: true},
+		{name: "release below the floor", version: "0.33.9", args: []string{"--omni"}, sleepable: true},
 		{name: "explicit sleep flag", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, reject: true},
 		{name: "manual invocation", version: "0.34.0", manual: "exec vllm serve /model --omni --enable-sleep-mode --port 30000", reject: true},
 		{name: "sleep disabled", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode=false"}},

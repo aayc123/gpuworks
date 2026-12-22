@@ -113,8 +113,9 @@ func TestBuiltinSpecsLaunchUnderEverySupportedOption(t *testing.T) {
 				combinations++
 				perOption[option.String()]++
 				err := resolveOnSomePlacement(engine, vendor, spec, option)
-				// These built-ins pin the Omni 0.34 release that rejects global sleep flags.
-				if option.sleepable && slices.Contains(spec.Args, "--omni") && deploy.ImageEngineVersion("vllm-omni", spec.Image, "") == "0.34.0" {
+				// Omni 0.34 and later reject global sleep flags. Read the release
+				// floor so a catalog image upgrade keeps this regression covered.
+				if option.sleepable && slices.Contains(spec.Args, "--omni") && deploy.EngineVersionAtLeast(deploy.ImageEngineVersion("vllm-omni", spec.Image, ""), "0.34.0") {
 					var product *messages.ProductError
 					if !errors.As(err, &product) || product.Code() != messages.ErrorVLLMOmniGlobalSleep {
 						t.Errorf("%s %s: expected the Omni sleep refusal, got %v", where, option, err)
