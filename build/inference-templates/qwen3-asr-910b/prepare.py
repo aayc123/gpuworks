@@ -39,7 +39,8 @@ def prepare(source):
         verify(source, BASE_SHA256)
     except (FileNotFoundError, ValueError) as error:
         raise ValueError(
-            f"当前镜像中的 vLLM 源码与 Qwen3-ASR 910B 补丁不匹配，请选择模板镜像 {RUNNER_IMAGE}"
+            "The vLLM source in this image is missing or incompatible with the "
+            f"Qwen3-ASR 910B patch. Use the template image {RUNNER_IMAGE}."
         ) from error
     payload = bundle / "payload" / source.name
     verify(payload, PATCHED_SHA256)
@@ -51,5 +52,5 @@ def prepare(source):
 
 if __name__ == "__main__":
     directory = prepare(MODULE)
-    print("[ASR-PATCH] 已生成 NPU 矩阵乘法版本", file=sys.stderr, flush=True)
+    print("[ASR-PATCH] Staged the NPU audio encoder patch", file=sys.stderr, flush=True)
     print(directory)
