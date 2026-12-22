@@ -46,6 +46,9 @@ The builder checks both the original and patched module digests from `prepare.py
 
 ## Regression tests
 
+`make test-inference-template-assets` checks the archive and worker import without
+PyTorch. CI also runs the convolution comparison with CPU PyTorch in strict mode.
+
 The seed package runs these checks with
 `go test -v ./internal/server/inferencecatalog/seed -run TestQwen3ASR910BPatch`.
 It reports a skipped numerical check when the selected Python lacks PyTorch.
@@ -68,8 +71,13 @@ forward method on a configured 910B with PyTorch and torch_npu installed, use:
 ASR_TEST_DEVICE=npu python3 -B internal/server/inferencecatalog/seed/testdata/qwen3-asr-910b/harness.py PatchTests.test_convolution -v
 ```
 
-The 910B profile includes `--enforce-eager`: the reported hardware run transcribed
-with the patched encoder in eager mode and failed when the flag was removed.
+## Hardware verification
+
+Verified on 2026-12-22 with one Ascend 910B4 and
+`gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1`.
+Keep `--enforce-eager` enabled on this profile. Transcription failed in earlier
+testing when the flag was removed.
+
 For hardware acceptance, confirm the flag in the launch preview and submit a WAV with a
 known transcript to `/v1/audio/transcriptions`. Compare the returned `text`
 with the recording and check the instance logs for an `[ASR-NPU]` entry from
