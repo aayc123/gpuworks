@@ -12,6 +12,12 @@ specs:
   # For this single-GPU profile GPUWorks omits the global --tensor-parallel-size.
   # GPUWorks rejects sleepable launches and a top-level --enable-sleep-mode
   # before startup. Omni 0.34 reports that this flag targets stages 0 and 1.
+  # Verified 2026-12-22 on one NVIDIA H20-3e with the image below.
+  # Created from this built-in spec in engine command mode, with no template
+  # deviation. Runtime argv kept --omni and omitted --tensor-parallel-size.
+  # A gateway POST /v1/audio/speech with task_type=VoiceDesign, English text
+  # and voice instructions returned HTTP 200 and a non-silent, decodable WAV
+  # (24000 Hz, mono, 5.52 s, 265004 bytes). Saving as a template also passed.
   image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1
   weights:
     quantization: bf16
