@@ -1,6 +1,6 @@
 # Voxtral-4B-TTS-2603
 
-The Ampere+ NVIDIA profile uses `cuda13.0-vllm-omni0.34.0-r1`. GPUWorks omits the top-level `--tensor-parallel-size` on a single GPU. The instance `mistralai/Voxtral-4B-TTS-2603-wd6y` started on this image (image ID prefix `sha256:23f21dbe`). The maintainer confirmed this profile passed hardware validation on 0.34. Both stages accept the top-level `--enable-sleep-mode` flag. GPUWorks rejects a sleepable deployment or an explicit request for this flag before launch.
+The Ampere+ NVIDIA profile uses `cuda13.0-vllm-omni0.34.0-r1`. GPUWorks omits the top-level `--tensor-parallel-size` on a single GPU. Both stages accept the top-level `--enable-sleep-mode` flag. GPUWorks rejects a sleepable deployment or an explicit request for this flag before launch.
 
 ## GPUWorks benchmark results
 

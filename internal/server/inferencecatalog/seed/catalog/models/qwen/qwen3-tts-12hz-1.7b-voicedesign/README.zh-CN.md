@@ -2,7 +2,6 @@
 
 Ampere 及以上 NVIDIA 档使用 `cuda13.0-vllm-omni0.34.0-r1`。单卡启动时，GPUWorks 省略顶层 `--tensor-parallel-size`。此档的两个阶段都会接收顶层 `--enable-sleep-mode`。GPUWorks 在启动前拒绝开启可休眠部署或显式启用该参数。
 
-**0.34 单卡实测**　节点 `ubuntu-159`，GPU 2，实例 `3ed37afff2c8`，镜像 ID 前缀 `sha256:23f21dbe`。手动启动命令保留 `--omni` 并省略顶层 `--tensor-parallel-size 1`，实例进入「运行中」。
 
 ## GPUWorks 实测性能
 

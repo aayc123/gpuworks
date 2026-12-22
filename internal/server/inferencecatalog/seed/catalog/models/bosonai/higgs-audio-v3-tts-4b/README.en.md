@@ -2,7 +2,6 @@
 
 The Ampere+ NVIDIA profile uses `cuda13.0-vllm-omni0.34.0-r1`. GPUWorks omits the top-level `--tensor-parallel-size` on a single GPU. Both stages accept the top-level `--enable-sleep-mode` flag. GPUWorks rejects a sleepable deployment or an explicit request for this flag before launch.
 
-**0.34 single-GPU verification.** Instance `7ebfddcb58d2` ran on GPU 0 of `ubuntu-159` with image ID prefix `sha256:23f21dbe`. The manual launch failed with the top-level `--tensor-parallel-size 1` option. After removing it and keeping `--trust-remote-code --omni`, the instance reached Running and generated audio in the playground.
 
 ## GPUWorks benchmark results
 

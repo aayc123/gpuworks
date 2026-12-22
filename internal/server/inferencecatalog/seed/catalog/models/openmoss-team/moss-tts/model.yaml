@@ -15,8 +15,6 @@ specs:
   # --stage-overrides sets enforce_eager for stage 0 and hf_overrides for stage 1.
   # GPUWorks rejects sleepable launches and a top-level --enable-sleep-mode
   # before startup. Omni 0.34 reports that this flag targets stages 0 and 1.
-  # openmoss/MOSS-TTS-753z started with these options on image ID prefix sha256:23f21dbe.
-  # The maintainer confirmed this profile passed hardware validation on 0.34.
   image: gpuworks/gpuworks-runner:cuda13.0-vllm-omni0.34.0-r1
   weights:
     quantization: bf16

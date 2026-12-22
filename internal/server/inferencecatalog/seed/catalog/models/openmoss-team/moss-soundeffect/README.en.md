@@ -1,6 +1,6 @@
 # MOSS-SoundEffect
 
-The Ampere+ NVIDIA profile uses `cuda13.0-vllm-omni0.34.0-r1`. GPUWorks omits the top-level `--tensor-parallel-size` on a single GPU. `--stage-overrides` applies `enforce_eager` to stage 0 and `hf_overrides` to stage 1. The instance `openmoss/MOSS-SoundEffect-g0fr` started on this image (image ID prefix `sha256:23f21dbe`). The maintainer confirmed this profile passed hardware validation on 0.34. Both stages accept the top-level `--enable-sleep-mode` flag. GPUWorks rejects a sleepable deployment or an explicit request for this flag before launch.
+The Ampere+ NVIDIA profile uses `cuda13.0-vllm-omni0.34.0-r1`. GPUWorks omits the top-level `--tensor-parallel-size` on a single GPU. `--stage-overrides` applies `enforce_eager` to stage 0 and `hf_overrides` to stage 1. Both stages accept the top-level `--enable-sleep-mode` flag. GPUWorks rejects a sleepable deployment or an explicit request for this flag before launch.
 
 ## GPUWorks benchmark results
 
