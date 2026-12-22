@@ -56,11 +56,11 @@ func TestEveryEmbeddedSpecHasImmutableInputsAndOfflinePreview(t *testing.T) {
 			if spec.Placement != nil {
 				accepted := false
 			vectors:
-				// 128 covers the Ascend 950PR class, whose profiles ask for
+				// 141 covers the H20-3e bundle. 128 covers Ascend 950PR, whose profiles ask for
 				// more than any 64 or 96 GiB card can offer.
 				// Try 32 last so 32 GiB-only profiles get a preview while
 				// existing profiles keep their first accepted test vector.
-				for _, memory := range []float64{64, 96, 128, 32} {
+				for _, memory := range []float64{64, 96, 128, 141, 32} {
 					for _, count := range []int{1, 2, 4, 8, 16, 32} {
 						memories := make([]float64, count)
 						names := make([]string, count)
@@ -92,7 +92,7 @@ func TestEveryEmbeddedSpecHasImmutableInputsAndOfflinePreview(t *testing.T) {
 				continue
 			}
 			params := deploy.Params{
-				ModelPath: "/model", APIPort: 30000, TensorParallel: 1,
+				ModelPath: "/model", APIPort: 30000, TensorParallel: 1, ServedName: "catalog-release-test", NNodes: 1,
 				TemplateArgs: spec.Args, TemplateEnv: spec.Env,
 			}
 			if acceptedCount > 0 {
@@ -335,6 +335,8 @@ func TestNVIDIASourceRemediationAPIsAndH3Recipes(t *testing.T) {
 // profile can be re-run on its hardware; none of them is a decision that the
 // arguments should differ.
 var functionalArgsExempt = map[string]string{
+	"qwen/qwen4-35b-a3b/int4-vllm-amd-gfx1100-w7900":         "vLLM 0.33 (ROCm 10 runner) has no qwen4 tool-call or reasoning parser: the first deployment with them exited at startup, so the W7900D run uses qwen3_coder and qwen3 (Qwen4 tool calls are the qwen3_coder XML format); the NVIDIA profile's parsers need a newer vLLM",
+	"qwen/qwen3.8-27b/int4-vllm-amd-gfx1100-w7900":           "measured on one W7900D without --mm-encoder-tp-mode data (a single card has no encoder to distribute); adding the flag needs a re-run on gfx1100",
 	"qwen/qwen4-35b-a3b/fp8-sglang-ppu-m890p":                "SGLang Qwen4 cookbook section 2.4 (Zhenwu PPU M890 / 810E) selects auto for both parsers in the SAIL build. Verify reasoning and tool calls on M890P hardware before changing them.",
 	"qwen/qwen3.8-flash-next/int8-vllm-ascend-a3-tp8":        "vLLM-Ascend's W8A8-MTP recipe uses --tool-call-parser qwen3_xml; the vLLM recipe for NVIDIA uses qwen3_coder",
 	"google/gemma-4-26b-a4b-it/bf16-vllm-ascend-d8ff96c2":    "both Ascend profiles use the checkpoint's own chat template; the NVIDIA recipe references an example template",

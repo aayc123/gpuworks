@@ -127,10 +127,10 @@ const (
 	ErrorTerminalTargetUnsupported              = "TERMINAL_TARGET_UNSUPPORTED"
 	ErrorProviderActionInvalid                  = "PROVIDER_ACTION_INVALID"
 	ErrorDigestImageUnsupported                 = "DIGEST_IMAGE_UNSUPPORTED"
-	ErrorDeploymentNotActive                    = "DEPLOYMENT_NOT_ACTIVE"
+	ErrorDeploymentNotActive                    = messages.ErrorDeploymentNotActive
 	ErrorDeploymentDeleting                     = messages.ErrorDeploymentDeleting
 	ErrorServedNameInUse                        = messages.ErrorServedNameInUse
-	ErrorRestartStrategyInvalid                 = "RESTART_STRATEGY_INVALID"
+	ErrorRestartStrategyInvalid                 = messages.ErrorRestartStrategyInvalid
 	ErrorReplicasTooFew                         = messages.ErrorReplicasTooFew
 	ErrorReplicasBodyShape                      = "REPLICAS_BODY_SHAPE"
 	ErrorReplicasRemoveInvalid                  = messages.ErrorReplicasRemoveInvalid
@@ -151,7 +151,7 @@ const (
 	ErrorWakeGPUHeldOutside                     = "WAKE_GPU_HELD_OUTSIDE"
 	ErrorSleepHostMemoryInsufficient            = messages.ErrorSleepHostMemoryInsufficient
 	ErrorSleepHostBackingInsufficient           = messages.ErrorSleepHostBackingInsufficient
-	ErrorNodeReplacementInvalid                 = "NODE_REPLACEMENT_INVALID"
+	ErrorNodeReplacementInvalid                 = messages.ErrorNodeReplacementInvalid
 	ErrorReplicasPlaceOnTooMany                 = messages.ErrorReplicasPlaceOnTooMany
 	ErrorReplicasPlaceOnRefused                 = messages.ErrorReplicasPlaceOnRefused
 	ErrorDistributedNodeCount                   = messages.ErrorDistributedNodeCount
@@ -400,6 +400,8 @@ const (
 	ErrorLaunchConfigConflict = "LAUNCH_CONFIG_CONFLICT"
 	// ErrorLaunchConfigUnsetConflict is likewise produced by deploy.Materialize.
 	ErrorLaunchConfigUnsetConflict = "LAUNCH_CONFIG_UNSET_CONFLICT"
+	// ErrorLaunchConfigTemplateConflict is likewise produced by deploy.Materialize.
+	ErrorLaunchConfigTemplateConflict = "LAUNCH_CONFIG_TEMPLATE_CONFLICT"
 	// The docker argument codes are produced by deploy.ValidateDockerArgs
 	// and spelled out here for the same inventory reason; the pairs are asserted
 	// equal by TestDockerArgCodesMatchTheirProducer.
@@ -462,10 +464,7 @@ const (
 	ErrorPlacementNumberInvalid         = messages.ErrorPlacementNumberInvalid
 	ErrorPlacementGPUDuplicate          = messages.ErrorPlacementGPUDuplicate
 	ErrorPlacementParallelCardsMismatch = messages.ErrorPlacementParallelCardsMismatch
-	// ErrorPlacementModeShape: PUT /deployments/{id}/placement-mode on a
-	// single-node deployment, which states its placement in its node
-	// requirements.
-	ErrorPlacementModeShape = "PLACEMENT_MODE_SHAPE"
+	ErrorPlacementModeShape             = messages.ErrorPlacementModeShape
 )
 
 // Deployment edit codes (GET /deployments/{id}/draft, PUT /deployments/{id}).
@@ -482,22 +481,13 @@ const (
 // dGPU quota codes: why a deployment's dGPU quota could not be changed
 // (PUT /deployments/{id}/dgpu).
 const (
-	// ErrorDGPUQuotaInvalid: the requested quota is not one a slice can have
-	// ({field}, {value}).
-	ErrorDGPUQuotaInvalid = "DGPU_QUOTA_INVALID"
-	// ErrorDGPUQuotaNotPartitioned: the deployment runs on whole cards; it
-	// has no dGPU quota to change.
-	ErrorDGPUQuotaNotPartitioned = "DGPU_QUOTA_NOT_PARTITIONED"
-	// ErrorDGPUQuotaNotEditable: the deployment places its ranks one by one
-	// ({shape}: multi_node or pd); its instances are not replaced as one.
-	ErrorDGPUQuotaNotEditable = "DGPU_QUOTA_NOT_EDITABLE"
+	ErrorDGPUQuotaInvalid        = messages.ErrorDGPUQuotaInvalid
+	ErrorDGPUQuotaNotPartitioned = messages.ErrorDGPUQuotaNotPartitioned
+	ErrorDGPUQuotaNotEditable    = messages.ErrorDGPUQuotaNotEditable
+	ErrorDGPUQuotaNoRoom         = messages.ErrorDGPUQuotaNoRoom
 	// ErrorDGPUQuotaAsleep: a replica is asleep or ordered to sleep; the
 	// replacement would wake it, so it is woken first.
 	ErrorDGPUQuotaAsleep = "DGPU_QUOTA_ASLEEP"
-	// ErrorDGPUQuotaNoRoom: GPU {gpu} of {node} has {free_gib} GiB for the
-	// deployment's slices once their claims are handed back; at the new
-	// quota they need {need_gib} GiB.
-	ErrorDGPUQuotaNoRoom = "DGPU_QUOTA_NO_ROOM"
 )
 
 // Node requirement codes planning raises when it checks where a deployment
@@ -564,6 +554,10 @@ const (
 // is made on the member's host, in its server.yaml ({config_path}), then the
 // members are restarted one at a time (ADR 0120 decision 6.4).
 const ErrorServerSettingPerMember = "SERVER_SETTING_PER_MEMBER"
+
+// ErrorServerSettingReadOnly refuses a write to a server.yaml-backed setting
+// on a single server started without server.yaml, where changes cannot persist.
+const ErrorServerSettingReadOnly = "SERVER_SETTING_READ_ONLY"
 
 // ErrorExperienceClusterMember refuses every experience environment route on
 // a member of a control plane cluster ({reason}: cluster_member): its process

@@ -147,7 +147,7 @@ func (p *Proxy) pickRouted(rd *routeDeployment, modelName, affinity string, drai
 		return target{}, false, busy && instanceRowsUnchanged(p.store, candidates[0].routedAt)
 	}
 	attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: rd.policy, affinity: affinity, deploymentID: rd.id, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized, avoided: avoided}
-	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, pd: rd.pd, affinity: affinity}, true, false
+	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, pd: rd.pd, affinity: affinity}, true, false
 }
 
 func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affinity string, adm admission) (target, *refusal, bool) {
@@ -167,8 +167,11 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 	// between it and the request is its node's agent connection.
 	nodeOffline := false
 	// disconnected are the replicas of a plain deployment on nodes with no
-	// agent session at this moment.
+	// agent session at this moment; offlineNodes records every running awake
+	// replica's disconnected node UUID (including PD) so an unroutable refusal
+	// can distinguish a transient reconnect grace from an offline node.
 	var disconnected []candidate
+	var offlineNodes []string
 	pd, err := pdRouteFor(dep)
 	if err != nil {
 		p.log.Warn("PD deployment not routed: placement cannot be read", "dep", dep.ID, "err", err)
@@ -201,10 +204,11 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 			if err != nil {
 				continue
 			}
-			name, slots := instanceLaunchFacts(dep, &in, planning.HostTranslatesModelPaths(node.RuntimeDriver))
-			c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: node.UUID, port: in.APIPort, modelName: name, uuidHash: fnv64([]byte(in.UUID)), slots: slots, prioritized: runsPriority(dep, &in)}
+			facts := instanceLaunchFacts(dep, &in, planning.HostTranslatesModelPaths(node.RuntimeDriver))
+			c := candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: node.UUID, port: in.APIPort, modelName: facts.name, uuidHash: fnv64([]byte(in.UUID)), slots: facts.slots, prioritized: runsPriority(dep, &in), engineKey: facts.engineKey}
 			if !p.hub.Online(node.UUID) {
 				nodeOffline = true
+				offlineNodes = append(offlineNodes, node.UUID)
 				// A plain deployment keeps it aside: it is a candidate only
 				// if no replica is on a connected node and its agent is
 				// reconnecting (below). PD routes pick their own roles.
@@ -262,7 +266,7 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		lease, busy := p.pickAvoiding(candidates, avoided, policy, affinity, true, pd == nil, adm)
 		if lease != nil {
 			attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: policy, affinity: affinity, deploymentID: dep.ID, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized, avoided: avoided}
-			return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, pd: pd, affinity: affinity}, nil, false
+			return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, pd: pd, affinity: affinity}, nil, false
 		}
 		if busy {
 			return target{}, busyRefusal(modelName), false
@@ -290,11 +294,32 @@ func (p *Proxy) selectDeploymentInstances(dep *store.Deployment, modelName, affi
 		return target{}, refuse(ErrorPDDecodeUnavailable, map[string]any{"model": modelName}), false
 	}
 	// The engine is up: telling the caller it may still be starting would
-	// send them to the deployment, which shows nothing wrong.
+	// send them to the deployment, which shows nothing wrong. When a running
+	// replica's node is still within reconnect grace, mark the 503 retryable
+	// with Retry-After and a refusal reason (GWKS-988, ADR 0147).
 	if nodeOffline && !p.anyOnline(candidates) {
+		if p.anyReconnecting(offlineNodes) {
+			return target{}, refuseRetryable(ErrorModelNodeOffline, map[string]any{"model": modelName}, dataLaneUnavailableRetryAfterSeconds*time.Second, "model_node_reconnecting"), false
+		}
 		return target{}, refuse(ErrorModelNodeOffline, map[string]any{"model": modelName}), false
 	}
 	return target{}, refuse(ErrorModelNotReady, map[string]any{"model": modelName}), false
+}
+
+// anyReconnecting reports whether any node UUID in uuids currently has a
+// reconnecting agent session.
+func (p *Proxy) anyReconnecting(uuids []string) bool {
+	seen := make(map[string]bool, len(uuids))
+	for _, uuid := range uuids {
+		if uuid == "" || seen[uuid] {
+			continue
+		}
+		seen[uuid] = true
+		if p.hub.Reconnecting(uuid) {
+			return true
+		}
+	}
+	return false
 }
 
 // anyOnline reports a candidate on a connected node. A reconnecting node's
@@ -375,6 +400,7 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 	}
 	candidates := make([]candidate, 0, len(insts))
 	anySleeping := false
+	var offlineDistNodes []string
 	for i := range insts {
 		in := &insts[i]
 		if in.State != proto.InstRunning || in.Headless {
@@ -387,25 +413,39 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 		// follower of the deployment as its own.
 		legacy := in.NNodes <= 1 && in.DistGroup == ""
 		ranks, asleep, reachable := 0, planning.InstanceAsleep(in), online(in.NodeID)
+		var genOffline []string
+		if !reachable {
+			genOffline = append(genOffline, nodeUUID(in.NodeID))
+		}
 		for j := range followers {
 			if legacy || planning.SameGeneration(followers[j], *in) {
 				ranks++
-				reachable = reachable && online(followers[j].NodeID)
+				if !online(followers[j].NodeID) {
+					reachable = false
+					genOffline = append(genOffline, nodeUUID(followers[j].NodeID))
+				}
 			}
 		}
 		if asleep {
 			anySleeping = true
 			continue
 		}
-		if in.APIPort <= 0 || incomplete[in.UUID] || (legacy && ranks < dep.NNodes-1) || !reachable {
+		if in.APIPort <= 0 || incomplete[in.UUID] || (legacy && ranks < dep.NNodes-1) {
 			continue
 		}
-		name, slots := instanceLaunchFacts(dep, in, planning.HostTranslatesModelPaths(nodeDriver(in.NodeID)))
-		candidates = append(candidates, candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID(in.NodeID), port: in.APIPort, modelName: name, uuidHash: fnv64([]byte(in.UUID)), slots: slots, prioritized: runsPriority(dep, in)})
+		if !reachable {
+			offlineDistNodes = append(offlineDistNodes, genOffline...)
+			continue
+		}
+		facts := instanceLaunchFacts(dep, in, planning.HostTranslatesModelPaths(nodeDriver(in.NodeID)))
+		candidates = append(candidates, candidate{instanceID: in.ID, instanceUUID: in.UUID, nodeUUID: nodeUUID(in.NodeID), port: in.APIPort, modelName: facts.name, uuidHash: fnv64([]byte(in.UUID)), slots: facts.slots, prioritized: runsPriority(dep, in), engineKey: facts.engineKey})
 	}
 	if len(candidates) == 0 {
 		if anySleeping {
 			return p.refuseAsleep(dep, planning.RequestWakes(dep, insts))
+		}
+		if p.anyReconnecting(offlineDistNodes) {
+			return target{}, refuseRetryable(ErrorDistributedNotReady, map[string]any{"model": modelName}, dataLaneUnavailableRetryAfterSeconds*time.Second, "model_node_reconnecting"), false
 		}
 		return target{}, refuse(ErrorDistributedNotReady, map[string]any{"model": modelName}), false
 	}
@@ -415,7 +455,7 @@ func (p *Proxy) selectDistributedInstanceWithNodes(dep *store.Deployment, insts 
 		return target{}, refuse(ErrorDistributedLeaderOffline, map[string]any{"model": modelName}), false
 	}
 	attempt := &routeAttempt{candidates: candidates, current: lease, tried: map[string]bool{lease.c.instanceUUID: true}, attempts: 1, started: time.Now(), modelName: lease.c.modelName, policy: policy, affinity: affinity, deploymentID: dep.ID, accountant: p.acct, admission: adm, prioritized: lease.c.prioritized}
-	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, lease: lease, candidates: candidates, attempt: attempt, affinity: affinity}, nil, false
+	return target{nodeUUID: lease.c.nodeUUID, port: lease.c.port, modelName: lease.c.modelName, instanceUUID: lease.c.instanceUUID, engineKey: lease.c.engineKey, lease: lease, candidates: candidates, attempt: attempt, affinity: affinity}, nil, false
 }
 
 // refuseAsleep is the refusal of a request for dep because its replicas

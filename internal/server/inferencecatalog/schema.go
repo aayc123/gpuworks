@@ -217,8 +217,8 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 			"env":  envSchema(),
 			"pd_mode": map[string]any{
 				"type":        "string",
-				"enum":        pdmode.Names(),
-				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there.",
+				"enum":        pdmode.AcceptedNames(),
+				"description": "This spec is deployed only as PD disaggregation in this mode; its args and env are what the model needs there. Legacy mode IDs are accepted on import.",
 			},
 			"multi_node": map[string]any{
 				"type": "object", "additionalProperties": false, "required": []string{"nodes", "tp"},
@@ -315,8 +315,9 @@ func specSchema(operationTypes, engineNames []any) map[string]any {
 				"additionalProperties": false,
 				"required":             []string{"language", "resolver"},
 				"properties": map[string]any{
-					"language": map[string]any{"type": "string", "enum": []any{"starlark"}, "description": "Resolver language; starlark is the only supported one."},
-					"resolver": map[string]any{"type": "string", "minLength": 1, "description": "Starlark: def resolve(gpu) -> accept(...) or reject(reason)."},
+					"language":  map[string]any{"type": "string", "enum": []any{"starlark"}, "description": "Resolver language; starlark is the only supported one."},
+					"max_nodes": map[string]any{"type": "integer", "minimum": 0, "description": "Maximum nodes per engine launch; zero or omitted means no template limit."},
+					"resolver":  map[string]any{"type": "string", "minLength": 1, "description": "Starlark: def resolve(gpu) -> accept(...) or reject(reason)."},
 				},
 			},
 			"api": map[string]any{

@@ -28,12 +28,33 @@ const (
 	ErrorDistributedNodeCount       = "DISTRIBUTED_NODE_COUNT"
 	ErrorDistributedTPRequired      = "DISTRIBUTED_TP_REQUIRED"
 	ErrorMasterPortInvalid          = "MASTER_PORT_INVALID"
-	ErrorDistributedDuplicateNode   = "DISTRIBUTED_DUPLICATE_NODE"
-	ErrorDistributedNodeOffline     = "DISTRIBUTED_NODE_OFFLINE"
+	// ErrorRequestedAPIPortInvalid: the --port a deployment's own command
+	// states is not a TCP port. Params: port, minimum, maximum.
+	ErrorRequestedAPIPortInvalid = "REQUESTED_API_PORT_INVALID"
+	// ErrorRequestedAPIPortAmbiguous: a manual command states several
+	// different API ports, so none is the one the platform reserves.
+	// Params: ports, flag, variable.
+	ErrorRequestedAPIPortAmbiguous = "REQUESTED_API_PORT_AMBIGUOUS"
+	// ErrorRequestedAPIPortTaken: the API port a deployment's own command
+	// states is taken on the node the operator named, and the deployment
+	// runs on that port or not at all. Params: port, node.
+	ErrorRequestedAPIPortTaken = "REQUESTED_API_PORT_TAKEN"
+	// ErrorRequestedAPIPortReplicas: several replicas pinned to one node
+	// would all have to listen on the one API port the command states.
+	// Params: port, replicas.
+	ErrorRequestedAPIPortReplicas = "REQUESTED_API_PORT_REPLICAS"
+	// ErrorAPIPortMultiRank: a multi-node or PD deployment's own command
+	// states its API port, while the platform gives each rank its own; the
+	// ranks would listen where the gateway does not dial. Params: flag,
+	// variable.
+	ErrorAPIPortMultiRank         = "API_PORT_MULTI_RANK"
+	ErrorDistributedDuplicateNode = "DISTRIBUTED_DUPLICATE_NODE"
+	ErrorDistributedNodeOffline   = "DISTRIBUTED_NODE_OFFLINE"
 	// ErrorDistributedVendorMismatch: a manual multi-node replica spans GPU
 	// vendors, so its ranks cannot form one collective group (ADR 0057,
 	// 2026-12-02 revision). Params: rank, node, vendor, expected_vendor.
 	ErrorDistributedVendorMismatch              = "DISTRIBUTED_VENDOR_MISMATCH"
+	ErrorTemplatePlacementNodeLimit             = "TEMPLATE_PLACEMENT_NODE_LIMIT"
 	ErrorDistributedGPUCount                    = "DISTRIBUTED_GPU_COUNT"
 	ErrorDistributedParallelIndivisible         = "DISTRIBUTED_PARALLEL_INDIVISIBLE"
 	ErrorDistributedPartitionBackendUnavailable = "DISTRIBUTED_PARTITION_BACKEND_UNAVAILABLE"
@@ -147,3 +168,11 @@ const ErrorDeploymentImageSourcesCurrent = "DEPLOYMENT_IMAGE_SOURCES_CURRENT"
 // ErrorDeploymentDeleting: the deployment is being deleted, so a change to
 // it is refused.
 const ErrorDeploymentDeleting = "DEPLOYMENT_DELETING"
+
+// ErrorDeploymentNotActive: a deployment that is not active ({state}), or
+// one of its instances, cannot be restarted.
+const ErrorDeploymentNotActive = "DEPLOYMENT_NOT_ACTIVE"
+
+// ErrorRestartStrategyInvalid: a restart's strategy ({strategy}) is neither
+// rolling nor all.
+const ErrorRestartStrategyInvalid = "RESTART_STRATEGY_INVALID"

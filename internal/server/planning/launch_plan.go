@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/estimate"
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/netplan"
@@ -212,17 +214,17 @@ func (e *LaunchResolveError) Unwrap() error { return e.Err }
 // error on a real launch, which no caller can act on, and a preview that cannot
 // resolve its placement is still assembled with the symbolic values the form
 // shows.
-func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req LaunchRequest) (LaunchPlan, error) {
+func PlanLaunch(ctx context.Context, st LaunchPlanReader, networks Networks, req LaunchRequest) (LaunchPlan, error) {
 	_ = ctx
 	if req.Model == nil || req.Node == nil {
 		return LaunchPlan{}, fmt.Errorf("launch plan requires a model and a node")
 	}
-	if req.DefaultStartTimeoutSec <= 0 {
+	if req.DefaultStartTimeoutSec <= 0 && !isNilReader(st) {
 		req.DefaultStartTimeoutSec = st.DeploymentPolicy().StartTimeoutSec
 	}
 	req.Topology.Peers = peersForAgent(req)
 	req.catalogImage = &catalogImageLookup{}
-	if st != nil {
+	if !isNilReader(st) {
 		req.catalogImage = lookupCatalogImage(st, req.Source.Image)
 		req.SiteResources = SiteResourceDefault(st.ContainerResourcePolicy())
 	}
@@ -249,6 +251,7 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 	}
 	input.ServingUnavailable = !networks.CanServe(*req.Node)
 	plan := LaunchPlan{Input: input, Output: input.Evaluate(st), Topology: req.Topology, Source: req.Source}
+	plan.Output.identifyStartupRank(&req)
 	if plan.Output.PlacementError != nil && !req.Preview {
 		if req.Source.DeploymentID == 0 {
 			return plan, fmt.Errorf("placement: %w", plan.Output.PlacementError)
@@ -281,7 +284,7 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 
 	apiPort := req.APIPort
 	if req.Preview {
-		apiPort = PreviewAPIPort
+		apiPort = previewAPIPort(req)
 	}
 	if req.Topology.Headless {
 		apiPort = 0
@@ -319,6 +322,21 @@ func PlanLaunch(ctx context.Context, st *store.Store, networks Networks, req Lau
 // launchParams is shared by the symbolic admission preview and final launch.
 // Only allocation and the API port differ; both use ResolveLaunch for command
 // precedence, image entrypoints, environment and engine hooks.
+// previewAPIPort is the API port a preview shows: the one a single-node,
+// non-PD launch's own command states (deploy.RequestedAPIPort), which every
+// instance of it listens on, or else PreviewAPIPort, the placeholder for the
+// port the platform assigns each instance.
+func previewAPIPort(req LaunchRequest) int {
+	if req.Topology.NNodes > 1 || req.PD != nil {
+		return PreviewAPIPort
+	}
+	port, err := deploy.RequestedAPIPort(req.ExtraArgs, req.Selection.ExtraArgs, req.Source.Overrides)
+	if err != nil || port <= 0 {
+		return PreviewAPIPort
+	}
+	return port
+}
+
 func launchParams(req LaunchRequest, gpu store.GPU, assigned int, parallel parallelism.Spec, apiPort int) deploy.Params {
 	vendor := req.Node.VendorOf(gpu)
 	modelType := ""
@@ -374,7 +392,7 @@ func previewRequestedFeatures(req LaunchRequest) (*proto.RequestedFeatures, erro
 	if req.NeedsMetricsPort() {
 		req.MetricsPort = PreviewMetricsPort
 	}
-	params := launchParams(req, gpu, assigned, parallel, PreviewAPIPort)
+	params := launchParams(req, gpu, assigned, parallel, previewAPIPort(req))
 	params.AssignedGPUs = 0
 	params.TensorParallel = 0
 	engine, err := deploy.SelectEngine(req.Engine)
@@ -399,8 +417,8 @@ func previewRequestedFeatures(req LaunchRequest) (*proto.RequestedFeatures, erro
 // launchInput is the estimate and schedule input for one launch. It is the same
 // for the preview and the controller by construction: both spend the catalog's
 // spec and runtime weights, its measured KV cost, and the node's cache fact.
-func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
-	if req.catalogImage == nil && st != nil {
+func launchInput(st LaunchPlanReader, req LaunchRequest) (Input, error) {
+	if req.catalogImage == nil && !isNilReader(st) {
 		req.catalogImage = lookupCatalogImage(st, req.Source.Image)
 	}
 	componentWeightBytes, componentArtifacts := componentSum(req.Selection.Components, req.Topology.NodeRank)
@@ -427,7 +445,7 @@ func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
 		if err != nil {
 			return Input{}, err
 		}
-		customCommand = command.Mode != deploy.CommandEngine || overrides.CmdDisplay != "" || overrides.EntrypointDisplay != ""
+		customCommand = command.HasCustomCommand(overrides)
 	}
 	return Input{
 		KVDiskMinKernel: kvDiskMinKernel,
@@ -463,14 +481,32 @@ func launchInput(st *store.Store, req LaunchRequest) (Input, error) {
 	}, nil
 }
 
+// dgpuStartupBudgetFor returns the dGPU slice startup budget, per-GPU CPU
+// offload deduction, and slice-internal reserve when the engine sizes its
+// default KV pool from the slice's visible memory.
+func dgpuStartupBudgetFor(in Input, residentBytes int64, util float64, reserveBase int64, arch string, graphs bool) (budget, offload, reserve int64) {
+	reserve = estimate.ReserveBytes(reserveBase, arch, graphs, util)
+	backend, _ := accelerator.Lookup(in.PartitionBackend)
+	if in.VRAMLimitBytes <= 0 || residentBytes <= 0 || in.CustomCommand ||
+		!accelerator.ReportsSliceCapacity(backend) || !deploy.UsesDeviceMemoryStartupBudget(in.Engine) ||
+		in.Quick.KVCacheMemoryBytes != 0 {
+		return 0, 0, reserve
+	}
+	// The whole-card driver shortfall is outside the slice and accounted for in
+	// its claim. CPU weight offload reduces the GPU-resident startup weight.
+	budget = int64(float64(in.VRAMLimitBytes) * util)
+	offload = deploy.CPUOffloadBytes(in.Engine, in.Quick)
+	return budget, offload, estimate.ReserveBytes(reserveBase, arch, graphs, 0)
+}
+
 // runtimeImageCached is the node's cache fact for the runtime image. A caller
 // that asked the node passes what it learned; otherwise the store's image_nodes
 // record answers, which is all the controller has.
-func runtimeImageCached(st *store.Store, req LaunchRequest) *bool {
+func runtimeImageCached(st ImagePullPlanReader, req LaunchRequest) *bool {
 	if req.RuntimeImageCached != nil {
 		return req.RuntimeImageCached
 	}
-	if st == nil || strings.TrimSpace(req.Source.Image) == "" {
+	if isNilReader(st) || strings.TrimSpace(req.Source.Image) == "" {
 		return nil
 	}
 	image := req.catalogImage.row()

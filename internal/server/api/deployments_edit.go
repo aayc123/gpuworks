@@ -121,8 +121,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if edit.Apply != store.EditApplyNone {
-		if err := a.checkRestartStorage(tenant, dep); err != nil {
-			writeErr(w, http.StatusConflict, err)
+		if err := deployment.CheckRestartStorage(tenant, a.d.Store, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -134,8 +134,8 @@ func (a *apiHandlers) editDeployment(w http.ResponseWriter, r *http.Request) {
 	rollingReplicas := 0
 	if restartOnly && edit.Apply == store.EditApplyRolling {
 		var err error
-		if rollingReplicas, err = a.rollingRestartReplicas(tenant, dep); err != nil {
-			writeErr(w, http.StatusInternalServerError, err)
+		if rollingReplicas, err = deployment.RollingRestartReplicas(tenant, a.deploymentUnitMatch, dep); err != nil {
+			writeUseCaseErr(w, err)
 			return
 		}
 	}
@@ -204,7 +204,6 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"scenario":             req.Scenario != "" && req.Scenario != was.Scenario,
 		"engine":               req.Engine != "" && engineName(req.Engine) != engineName(was.Engine),
 		"target_vendor":        req.TargetVendor != "" && accelerator.NormalizeVendor(req.TargetVendor) != was.TargetVendor,
-		"name":                 strings.TrimSpace(req.Name) != "" && strings.TrimSpace(req.Name) != was.Name,
 		"served_name":          strings.TrimSpace(req.ServedName) != "" && strings.TrimSpace(req.ServedName) != was.ServedName,
 		"model_source":         modelSourceChanged(req.ModelSource, was.ModelSource),
 		"nnodes":               req.NNodes != 0 && req.NNodes != was.NNodes,
@@ -221,7 +220,7 @@ func lockedChange(draft dto.DeploymentDraft, req *dto.DeployRequest) string {
 		"replicas":             req.Replicas != 0 && req.Replicas != was.Replicas,
 		"vram_limit_gib":       req.VRAMLimitGiB != 0 && gibBytes(req.VRAMLimitGiB) != gibBytes(was.VRAMLimitGiB),
 		"partition_backend":    req.PartitionBackend != "" && req.PartitionBackend != was.PartitionBackend,
-		"placement":            req.Placement != nil && !sameJSON(req.Placement, was.Placement),
+		"placement":            req.Placement != nil && !deployment.SameLockedPlacement(was.Placement, req.Placement),
 		"placement.units":      deployment.UnitsChanged(was.Placement, req.Placement),
 	}
 	for _, field := range draft.Locked {
@@ -266,7 +265,12 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := deployment.ValidateEditYieldPolicy(req.YieldPolicy, "deployment.yield_policy"); err != nil {
 		return bad(err)
 	}
+	name, err := deployment.EditedName(dep.Name, req.Name)
+	if err != nil {
+		return bad(err)
+	}
 	next := *dep
+	next.Name = name
 	// The deployment's shape and vendor are not the edit's: an unstated
 	// field reads as the deployment's own.
 	req.NNodes, req.TargetVendor = max(dep.NNodes, 1), planning.RequirementVendor(reqs)
@@ -403,7 +407,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(err)
 	}
 	launch, err := deploy.Materialize(deploy.MaterializeInput{
-		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset,
+		Engine: engine.Name(), Command: &command, Raw: req.QuickParams, Unset: req.QuickParamsUnset, NoInherit: req.QuickParamsNoInherit,
 		TemplateArgs: snapshot.ExtraArgs, ExtraArgs: extra, Cards: deployment.DeployTargetCards(node, req.Placement), Base: &base,
 		FieldRoot: "deployment.",
 	})
@@ -411,6 +415,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 		return bad(err)
 	}
 	if err := deployment.ValidateEditedLaunchConfig(engine.Name(), req, extra, base, launch.Quick); err != nil {
+		return bad(err)
+	}
+	if err := a.deployments().CheckRequestedAPIPort(req, snapshot.ExtraArgs, dep.ID); err != nil {
 		return bad(err)
 	}
 	if shape == deploymentShapeMulti {

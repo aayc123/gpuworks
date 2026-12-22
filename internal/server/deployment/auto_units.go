@@ -17,8 +17,14 @@ import (
 // leaves out and reports whether the request was one; the deployment it
 // creates is then placed by the platform from then on.
 func (s *Service) autoPlaceRequest(req *dto.DeployRequest) (bool, error) {
-	pd := placementPD(req)
-	if !IsAutomaticPlacement(req) || (req.NNodes <= 1 && pd == nil) {
+	if !IsAutomaticPlacement(req) {
+		return false, nil
+	}
+	pd, err := placementPD(req)
+	if err != nil {
+		return false, err
+	}
+	if req.NNodes <= 1 && pd == nil {
 		return false, nil
 	}
 	if req.PlacementStrategy == "" {
@@ -176,6 +182,7 @@ func autoPlacePD(req *dto.DeployRequest, pd *planning.PDPlacement, facts plannin
 	}
 	// A mode over RDMA places only where the NICs can register the cards.
 	facts.PeerMemory = mode.PeerMemory
+	facts.RuntimeFeature = mode.RuntimeFeature
 	// A mode whose KV moves over UCX leaves out the nodes whose kernel hangs
 	// it, unless the network is host RDMA (planning.UCXNetlinkBlocks).
 	facts.UCXNetlinkAffects = mode.UCXNetlinkAffects()
@@ -236,7 +243,11 @@ func unitPlacementKind(err error) error {
 // no placement strategy: such a deployment takes whole groups of cards, and
 // packing them leaves whole nodes free for the next.
 func defaultUnitStrategy(req *dto.DeployRequest) {
-	if req.PlacementStrategy == "" && (req.NNodes > 1 || placementPD(req) != nil) {
+	if req.PlacementStrategy != "" {
+		return
+	}
+	pd, err := placementPD(req)
+	if err == nil && (req.NNodes > 1 || pd != nil) {
 		req.PlacementStrategy = string(store.PlacementBinpack)
 	}
 }

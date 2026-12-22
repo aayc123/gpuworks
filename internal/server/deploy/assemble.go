@@ -253,10 +253,13 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 	for key, value := range overrides.Env {
 		launch.Env[key] = value
 	}
+	// An empty value states nothing, and Ascend's runtime fails when its
+	// platform-owned keys are set at all (GWKS-965).
+	dropEmptyPlatformOwnedEnv(launch.Env)
 	if err := validateVLLMSleepableEnv(input.Engine.Name(), params, launch.Env); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}
-	if overrides.CmdDisplay != "" {
+	if strings.TrimSpace(overrides.CmdDisplay) != "" {
 		launch.Argv = append([]string(nil), commandArgv...)
 		if mode == CommandManual && manualScript == "" && len(launch.Entrypoint) == 0 && len(commandArgv) > 0 {
 			launch.Entrypoint = append([]string(nil), commandArgv[:1]...)
@@ -264,7 +267,7 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		}
 	}
 	if mode == CommandEngine && len(finalEntrypoint) > 0 {
-		if overrides.CmdDisplay != "" {
+		if strings.TrimSpace(overrides.CmdDisplay) != "" {
 			// A deployment command override is the complete argv. Replacing the
 			// executable must not re-extract parameters from the adapter command
 			// and overwrite that explicit argv.
@@ -423,6 +426,8 @@ func ResolveLaunchWithWarnings(input ResolveLaunchInput) (ResolvedLaunch, []mess
 		launch.APIPortUnstated = true
 		warnings = append(warnings, messages.NewWarning(messages.WarningManualCommandPortUnstated, ManualCommandPortFix()))
 	}
+	launch.EngineAPIKey = EngineAPIKey(input.Engine.Name(), launch)
+	warnings = append(warnings, EngineAPIKeyWarnings(input.Engine.Name(), launch)...)
 	if err := resolveStartupBudget(input, &launch); err != nil {
 		return ResolvedLaunch{}, nil, fmt.Errorf("resolve launch: %w", err)
 	}

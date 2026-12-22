@@ -152,7 +152,7 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `gpus` | 必填 | 见下 |
 | `args` | 字符串数组 | 进入引擎命令行，支持 `${VAR}` [变量展开](#变量展开)；部署时按参数字典拆分（见下） |
 | `env` | 键非空 | 容器环境变量，值支持 `${VAR}` 展开 |
-| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-mooncake`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md) |
+| `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-hygon-mooncake-rdma`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md)。导入时兼容旧模式名。 |
 | `pd_roles` | 可选，按角色写版式；必须同时写 `pd_mode`。每个角色：`tp`（必填，≥ 1）、`pp`、`nodes`（一个实例跨几台节点）、`units`（初始实例数），后三项缺省为 1 | PD 部署表单据此预填角色与实例。见 [PD 版式与手工命令](#pd-版式与手工命令) |
 | `multi_node` | 可选对象，`nodes` 和 `tp` 必填，`pp` 和 `replicas` 默认取 1 | 普通多机档位的初始布局，例如 `{nodes: 2, tp: 1, pp: 2, replicas: 1}`。部署时选择节点和主节点地址。 |
 | `pd_policy` | 可选对象，支持 `fallback` 和 `kv_load_failure` | 为 PD 部署预填当前模式支持的故障处理策略。 |
@@ -351,7 +351,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 
 - 每个角色一项：`tp`、`pp`（流水线并行度）、`nodes`（一个实例占几台节点，即 leader 加 follower 的总数）、`units`（初始实例数，≤ 32）。
 - 校验：模式的每个角色都要写，不能写模式没有的角色；`tp` ≥ 1；`tp × pp` 必须能被 `nodes` 整除；还要满足模式的 TP 与 PP 规则。
-  `sglang-mooncake` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
+  `sglang-hygon-mooncake-rdma` 不比较两个角色的 TP（SGLang 按注意力 TP 配对，平台看不到它，宽度不等的配对由引擎处理，配不上时 decode 实例启动失败），
   只要求 decode 的 PP 等于 prefill 的 PP 或为 1（`PD_PP_DECODE_MISMATCH`）。
 - 推理模板列表接口（`GET /api/v1/inference-templates`）在 spec 上返回 `pd_roles`，缺省值已补全：每个角色给出 `tp`、`pp`、`nodes`、`gpus_per_node`、`units`。
 - 部署表单切到 PD 分离并选该 spec 的模式，按版式填各角色的 TP、PP 与实例行。自动放置不接受跨节点的实例，所以实例行是手动放置、follower 槽位留空，由你选节点。
@@ -374,7 +374,7 @@ PD 配方往往不只是「两个角色各一份参数」：角色的 TP、每�
 ```yaml
 - name: pd-mooncake
   engine: sglang
-  pd_mode: sglang-mooncake
+  pd_mode: sglang-hygon-mooncake-rdma
   pd_roles:
     prefill: {tp: 8, nodes: 2, units: 1}
     decode:  {tp: 16, nodes: 2, units: 2}
@@ -491,6 +491,7 @@ placement:
   该节点的卡：两个节点各出一张卡时，每个 rank 的 `gpu.count` 都是 1。`gpu.nnodes` 是整个实例
   跨的节点数（单机为 1）。约束针对整个实例的档位要一并判断它，例如只能单卡运行的档位写
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`，只写 `gpu.count != 1` 拦不住跨节点的多卡。
+- `placement.max_nodes` 是单次引擎启动允许使用的最大节点数。省略或设为 0 时由部署决定。
 - 预声明内建只有两个：`accept(gpu_memory_mib_per_device, variables?, prefer?)` 与
   `reject(reason)`。`gpu_memory_mib_per_device` 是**准入要求**（1..16777216 MiB，
   上限只为防 int64 溢出），不是分配请求。
@@ -590,7 +591,11 @@ grammar/多模态 warmup，余量不足即 OOM。因此显存分档优先用 arg
 
 每卡准入要求默认按已登记模型的**磁盘权重大小**估算。有些引擎实际用得远比这少：把权重卸载到主机内存（offload），或加载时量化（例如 bf16 检查点配 vLLM-Omni `--quantization fp8`，实际峰值明显低于权重大小）。35 GB 的检查点在 24 GB 的卡上，估算要 37 GB 左右，创建部署就会被 400 `DEPLOYMENT_NEVER_FITS`（原因 `no_fit`）拒绝，部署表单的节点列表也把节点标为不可用，而引擎其实跑得起来。
 
-这时模板可以用 `placement` 声明引擎的**实测每卡峰值**。`accept(gpu_memory_mib_per_device=...)` 返回的值取代按权重得出的估算，作为调度的准入要求；放不下这个值的卡仍被 `reject` 拒绝：
+**能确定主机常驻的权重时**，保留完整的 `weight_bytes` 供存储规划使用，在档位里用 `runtime_weight_bytes` 声明设备侧权重总字节数。普通单份检查点填写并行切分前的数值，分 rank 发布的检查点遵循上文的单 rank 约定。调度器会继续计算并行分片、编码器和运行开销。
+
+例如 DeepSeek V4.1 Flash 1017 的 910C W8A8 档位将两层 Engram 嵌入表及其缩放因子放在主机。按固定版本的张量索引和文件清单，设备侧计入 `781477421602 - 101377628608 - 101380404312 = 578719388682` 字节。两个 `engram-extra` 分片包含投影权重，仍计入设备侧。仅凭文件名或启动参数无法确定可扣除的字节数。
+
+**卸载比例动态变化、分片不均匀或存在临时加载峰值时**，按引擎版本和硬件拓扑验证最吃显存的设备。用 `placement` 限定验证过的组合并声明**实测每卡峰值**。`accept(gpu_memory_mib_per_device=...)` 给出调度直接比较的每设备总需求，单位为 MiB。调度器不再对它做并行切分，仍会检查每个设备的可用预算。
 
 ```python
 def resolve(gpu):
@@ -599,7 +604,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- 在 spec 里改 `weight_bytes` 没有用：已登记模型的权重大小优先，声明每卡显存只能经 `placement`。
+- 调整权重版本、镜像、卸载参数或并行布局时，重新核对估算依据、主机内存、共享内存和锁页要求。缺少依据时保留默认估算。用真实档位验证目标拓扑能通过评估、创建和保存后再调度，同时验证估算超预算时自动选卡被拒绝、手选整卡收到警告。
 - 数值取实测的总峰值（权重 + 激活 + CUDA graph 等），不是权重大小；偏低会让部署放进放不下的卡后在引擎启动时 OOM。
 - 因估算被拒绝时，服务端在拒绝原因上带参数 `memory_contract_hint: true`（`DEPLOYMENT_NEVER_FITS` 的参数和它的 `reason_params` 里各一份，评测的节点原因里也有），界面据此在原因后补一句提示。只有同时满足三条才带：原因是 `no_fit`；每卡需求是权重估算（模板没有用 `placement` 声明显存）；这个估算连一张空卡也放不下。卡数不够、数据类型不支持、resolver 自己 `reject`，以及卡只是暂时被占，都不带。
 

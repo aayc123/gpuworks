@@ -152,7 +152,7 @@ models:                       # FlatCatalog: a single top-level models list
 | `gpus` | Required | See below |
 | `args` | String array | Included in the engine command line; supports `${VAR}` [variable expansion](#变量展开); split using the parameter dictionary at deployment time (see below) |
 | `env` | Nonempty keys | Container environment variables; values support `${VAR}` expansion |
-| `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-mooncake`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) |
+| `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-hygon-mooncake-rdma`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) Legacy mode IDs are accepted on import. |
 | `pd_roles` | Optional layout by role; requires `pd_mode`. Each role: `tp` (required, ≥ 1), `pp`, `nodes` (how many nodes one instance spans), `units` (initial instance count); the last three default to 1 | The PD deployment form is pre-filled with the roles and instances from it. See [PD Layout and Manual Command](#pd-版式与手工命令) |
 | `multi_node` | Optional object. `nodes` and `tp` are required. `pp` and `replicas` each default to 1. | Initial layout for an ordinary multi-node spec, such as `{nodes: 2, tp: 1, pp: 2, replicas: 1}`. Choose nodes and the rendezvous address at deployment time. |
 | `pd_policy` | Optional object with `fallback` and `kv_load_failure` | Initial failure policies supported by the selected PD mode. |
@@ -349,7 +349,7 @@ A PD recipe is often more than "one set of arguments for each of two roles": eac
 
 - One entry per role: `tp`, `pp` (pipeline parallel degree), `nodes` (how many nodes one instance occupies, leader plus followers) and `units` (initial instance count, ≤ 32).
 - Validation: every role of the mode must be present and no role the mode lacks may be written; `tp` ≥ 1; `tp × pp` must be divisible by `nodes`; and the mode's TP and PP rules must hold.
-  `sglang-mooncake` does not compare the two roles' TP (SGLang pairs by attention TP, which the platform cannot see, the engine handles unequal widths, and a pairing it cannot handle makes the decode instance fail at start),
+  `sglang-hygon-mooncake-rdma` does not compare the two roles' TP (SGLang pairs by attention TP, which the platform cannot see, the engine handles unequal widths, and a pairing it cannot handle makes the decode instance fail at start),
   and only requires decode PP to equal prefill PP or be 1 (`PD_PP_DECODE_MISMATCH`).
 - The inference template list API (`GET /api/v1/inference-templates`) returns `pd_roles` on the spec with defaults filled in: each role carries `tp`, `pp`, `nodes`, `gpus_per_node` and `units`.
 - The deployment form switches to PD disaggregation and selects the spec's mode, then fills each role's TP, PP and instance rows from the layout. Automatic placement does not take instances that span nodes, so the rows use manual placement with empty follower slots, and you pick the nodes.
@@ -372,7 +372,7 @@ A sketch follows (the other required fields such as `image`, `weights` and `gpus
 ```yaml
 - name: pd-mooncake
   engine: sglang
-  pd_mode: sglang-mooncake
+  pd_mode: sglang-hygon-mooncake-rdma
   pd_roles:
     prefill: {tp: 8, nodes: 2, units: 1}
     decode:  {tp: 16, nodes: 2, units: 2}
@@ -490,6 +490,7 @@ placement:
   each, every rank's `gpu.count` is 1. `gpu.nnodes` is the number of nodes the whole instance spans (1 on a
   single node). A profile whose constraint covers the whole instance must check it too; a single-GPU profile writes
   `if gpu.count != 1 or gpu.nnodes != 1: return reject(...)`, because `gpu.count != 1` alone lets a multi-GPU group across nodes through.
+- `placement.max_nodes` limits the number of nodes in one engine launch. Omit it or set it to 0 to leave the node count to the deployment.
 - There are only two predeclared built-ins: `accept(gpu_memory_mib_per_device, variables?, prefer?)` and
   `reject(reason)`. `gpu_memory_mib_per_device` is an **admission requirement** (1..16777216 MiB;
   the upper limit only prevents int64 overflow), not an allocation request.
@@ -589,7 +590,11 @@ utilization in the deployment form (GPUMemUtil in planning, default 0.9) are two
 
 By default, the per-GPU admission requirement is estimated from the **on-disk weight size** of the registered model. Some engines use far less: they offload weights to host memory, or quantize at load time (for example a bf16 checkpoint with vLLM-Omni `--quantization fp8`, whose real peak is well below the weight size). A 35 GB checkpoint on a 24 GB card is estimated at about 37 GB, so creating the deployment is refused with 400 `DEPLOYMENT_NEVER_FITS` (reason `no_fit`) and the deploy form's node list marks the node ineligible, although the engine would run.
 
-A template can then declare the engine's **measured per-GPU peak** in `placement`. The value `accept(gpu_memory_mib_per_device=...)` returns replaces the weight-derived estimate as the scheduling admission requirement; cards that cannot hold it are still turned down by `reject`:
+**For weights known to stay on the host**, keep the full `weight_bytes` for storage planning. Set the spec's `runtime_weight_bytes` to the total device-resident weight bytes before parallel sharding. For a checkpoint published by rank, follow the per-rank convention above. The scheduler still accounts for parallel sharding, the encoder and runtime overhead.
+
+For example, the DeepSeek V4.1 Flash 1017 W8A8 recipe for 910C keeps two Engram embedding tables and their scales on the host. The tensor index and file sizes at the pinned revision give `781477421602 - 101377628608 - 101380404312 = 578719388682` bytes on the device side. Both `engram-extra` shards contain projection weights and remain in the estimate. File names or launch flags alone cannot establish how many bytes to subtract.
+
+**For dynamic offload, uneven sharding or transient loading peaks**, measure the busiest device for each engine version and hardware topology. Use `placement` to limit the recipe to verified combinations and declare the **measured per-device peak**. The scheduler compares the total returned by `accept(gpu_memory_mib_per_device=...)` in MiB directly with each device's available budget without sharding it again.
 
 ```python
 def resolve(gpu):
@@ -598,7 +603,7 @@ def resolve(gpu):
     return accept(gpu_memory_mib_per_device=22528)
 ```
 
-- Editing `weight_bytes` in the spec does not help: the registered model's weight size takes precedence, so per-GPU memory can only be declared through `placement`.
+- Recheck the sizing evidence, host memory, shared memory and memory locking when the checkpoint, image, offload settings or parallel layout change. Keep the default estimate when the evidence is insufficient. Test preview, creation and rescheduling from the saved recipe on the target topology, including an estimated shortfall that blocks automatic placement and warns for manually selected whole cards.
 - Use the measured total peak (weights + activations + CUDA graphs, and so on), not the weight size; a value set too low lets a deployment onto a card that cannot hold it and the engine runs out of memory at startup.
 - When the estimate is what refused the request, the server adds the param `memory_contract_hint: true` to the reason (once on `DEPLOYMENT_NEVER_FITS` and once in its `reason_params`; the evaluation's node reason carries it too), and the UI appends a sentence to the reason. It is added only when all three hold: the reason is `no_fit`; the per-GPU requirement is the weight estimate (the template declares no memory through `placement`); and that estimate does not fit even an empty card. Too few cards, an unsupported data type, a resolver that itself `reject`s, and a card that is only temporarily busy never carry it.
 
@@ -927,7 +932,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: d1cab9aa487c9a1159b67fd447e19bf5893c615e86468538eb50068dd1c9d3b7 ## Model-Level Fields -->
 
-<!-- translation-source-sha256: ad5f5a207d9977ebf4127634276c49c4968d57073a2c2bf90fca68e10046b27b ## Spec-Level Fields -->
+<!-- translation-source-sha256: 3f9065c8b6d1611fd415efc35fac59ad24d53f6589ccdc0b83160e6698e08bdf ## Spec-Level Fields -->
 
 <!-- translation-source-sha256: c7802809c3d1a55c04b154b72206569ba0d5115d1b54316d2d1078865922bf53 ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
 
@@ -941,19 +946,19 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-source-sha256: e3430d7e59546f9f0e233c4f700ce07ec690a95a04bb7273d626354f5d919d1f ### assets[] -->
 
-<!-- translation-source-sha256: 83b305081ab8f015fcc842b0f7d0a0d03a0c7e75846702aff54692db07c1894d ### PD Layout and Manual Command -->
+<!-- translation-source-sha256: 2f7d6199025976ece964e221c68eeec192f38563cb10bea028cf993fd0b6c644 ### PD Layout and Manual Command -->
 
 <!-- translation-source-sha256: 176db8f4df2199f8502e798a84e1bb3533e61144f0f1fb94e41a3f8367d0e7dd ## What the Template Declares and What the Platform Provides -->
 
 <!-- translation-source-sha256: ca8ad9d228ec55ff4037230581f5a1230b2b5fed81b4a0103dfa73df72cd835d ## entrypoint: The Sole Declaration Point for Entrypoint Overrides -->
 
-<!-- translation-source-sha256: 8aa019b6e8ab20f918555f11275840ef6da3032607bd6140c43350c2e156f044 ## placement: Starlark Topology Derivation -->
+<!-- translation-source-sha256: 81b467c14cbfa0669673d0ef2f578f22f0cef8a1f86384c3a59c0751851363d0 ## placement: Starlark Topology Derivation -->
 
 <!-- translation-source-sha256: 8730a225b2be22fb1a6ce28a3795c8c6ef8697f0af90adfad1c78236c1eb3dd1 ### Variable Expansion -->
 
 <!-- translation-source-sha256: 326983de77aaf4bb52b0516a7cb8fe35122d37bffd501bf241bd514297f95ad7 ### How Thresholds Relate to Scheduling Admission -->
 
-<!-- translation-source-sha256: cb98dec344064c257aaf84b6c93df2d9329bb8760be072aea372759f1f3d666f ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
+<!-- translation-source-sha256: 3b9bb87d2a9351e763430475dcaf821c72c1a124ba5af490085f5515edffda2c ### When the Engine Really Uses Less Memory Than Estimated (Offload, Load-Time Quantization) -->
 
 <!-- translation-source-sha256: 2d8394929ad3890d4dbf389aa0a7d13adebafca415a4498f60d249404c06f263 ## api: External HTTP Contract -->
 
@@ -987,7 +992,7 @@ Warnings do not block import. A successful import response includes the same `wa
 
 <!-- translation-localized-code-block: 06db934de28e923689ee3d7a5291cfb9c5c39413ce9a4c3a87dfc3b0d6dc051d 213afdd99d9dc95fee88560f64a09e012578484b424f46c160ffd92f44b8bd72 Translate YAML comments and illustrative user-facing reason text. -->
 
-<!-- translation-localized-code-block: 0db7a21f5d58dc3f0536ef0b3909ce67ba6415f6c0e158dbee9122f79b1f2209 8da5a4455c5d0ab53369e8e0b4455543b9acd70a2615f7faf4b34b620d9cd204 Translate the inline shell comment. -->
+<!-- translation-localized-code-block: 82c600712c7a98db0f737d1452a5d22e2ad2651e482a762f1165ac182c61b9a6 509bf83841f9a097fedc11214ee271c1dd2a25297e9cf9c2f0a85a17bd039b6a -->
 
 <!-- translation-localized-code-block: a611f2e8254725bdcf88ae19eb23c532ef8c679903131a8881bbd61f09aafdb2 33859cded67f664966175739bc36d429175e7fe4c8f3d71422f40719d24be6e6 Translate YAML comments and illustrative user-facing reason text. -->
 

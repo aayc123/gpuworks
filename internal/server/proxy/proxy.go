@@ -20,6 +20,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/network"
 	"gpuworks.ai/gpuworks/internal/server/proxy/plane"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -182,6 +183,9 @@ type target struct {
 	nodeUUID  string
 	port      int
 	modelName string
+	// engineKey is the key the target instance's engine demands as a bearer
+	// token, "" for none (candidate.engineKey).
+	engineKey string
 	// publicName is the model name the client asked for, which a reply
 	// gets back when the engine was asked for another (model_reply.go).
 	publicName   string
@@ -280,7 +284,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 		// The tunnel is already a single logical connection; keep it simple.
 		DisableKeepAlives: true,
 	}
-	p.transport = transport
+	p.transport = &engineAuthTransport{base: transport}
 	p.rp = &httputil.ReverseProxy{
 		Director: func(r *http.Request) {
 			t := r.Context().Value(targetKey).(target)
@@ -294,7 +298,7 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			setTraceHeaders(r.Context(), r.Header)
 		},
 		FlushInterval: -1,
-		Transport:     &retryTransport{base: transport, balancer: p.balancer, hub: p.hub, awake: p.awake, guard: p.guard, maxBody: maxBodyBytes},
+		Transport:     &retryTransport{base: p.transport, balancer: p.balancer, hub: p.hub, awake: p.awake, guard: p.guard, maxBody: maxBodyBytes},
 		BufferPool:    nil,
 		// ModifyResponse runs after the upstream status/headers arrive but before
 		// the body is copied. It records the declared framing and wraps the body
@@ -360,7 +364,13 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			p.log.Warn("proxy upstream error", "request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err)
+			attrs := []any{"request_id", requestID(r), "method", r.Method, "path", r.URL.Path, "err", err}
+			if cause := messages.Cause(err); cause != nil {
+				// A cluster answer's text is fixed; what the database or
+				// the network said is logged here, never sent.
+				attrs = append(attrs, "cause", cause)
+			}
+			p.log.Warn("proxy upstream error", attrs...)
 			// A detached data lane that did not reattach within the hub's wait
 			// budget is a distinct, retryable condition, not a dead upstream: the
 			// node is online and the tunnel will likely open on the very next
@@ -368,10 +378,25 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			// short Retry-After instead of the generic 502; the retry transport
 			// (which already treats every tunnelOpenError as retryable) still gets
 			// first chance to switch to another instance when one exists.
+			// A refusal (nothing ran) answers with its own code and wait.
+			var clusterRefusal *messages.Refusal
+			isRefusal := errors.As(err, &clusterRefusal)
 			code := upstreamErrorCode(err)
+			if probe := probeFrom(r.Context()); probe != nil && code == ErrorDataLaneUnavailable {
+				probe.dataLaneUnavailable = true
+			}
 			status := gatewayErrors[code].status
-			if status == http.StatusServiceUnavailable {
-				w.Header().Set("Retry-After", strconv.Itoa(dataLaneUnavailableRetryAfterSeconds))
+			if isRefusal {
+				status = http.StatusServiceUnavailable
+			} else if status == http.StatusServiceUnavailable {
+				params := map[string]any{"detail": err.Error()}
+				clusterRefusal = messages.Retryable(
+					code,
+					dataLaneUnavailableRetryAfterSeconds*time.Second,
+					params,
+					renderGatewayMessage(gatewayErrors[code].template, params),
+				).Because(upstreamRefusalReason(code))
+				isRefusal = true
 			}
 			// RoundTrip failed before any response arrived (e.g. the tunnel
 			// dial itself failed), so ModifyResponse never ran and the normal
@@ -383,6 +408,10 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 				ob.upstreamFailed = true
 				ob.clientGone = r.Context().Err() != nil || errors.Is(err, context.Canceled)
 				ob.finish(err)
+			}
+			if isRefusal {
+				writeClusterRefusal(w, r, clusterRefusal)
+				return
 			}
 			writeAPIError(w, r, code, map[string]any{"detail": err.Error()})
 		},

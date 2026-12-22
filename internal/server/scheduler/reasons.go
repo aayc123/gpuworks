@@ -6,6 +6,9 @@ type Reason struct {
 	Params  map[string]any `json:"params,omitempty"`
 	Message string         `json:"message,omitempty"` // legacy persisted fallback
 	Score   int            `json:"score,omitempty"`
+	// ManualGPUSelection means choosing this group of whole cards explicitly
+	// would turn the estimated shortfall into a warning.
+	ManualGPUSelection bool `json:"-"`
 }
 
 // Stable reason codes are part of the server/frontend wire contract. Product
@@ -20,6 +23,7 @@ const (
 	ReasonLaunchFeaturesUnknown              = "launch_features_unknown"
 	ReasonRuntimeUnreported                  = "runtime_unreported"
 	ReasonAcceleratorFeatureUnsupported      = "accelerator_feature_unsupported"
+	ReasonPDImageUnsupported                 = "pd_image_unsupported"
 	ReasonPDMooncakeImageUnsupported         = "pd_mooncake_image_unsupported"
 	ReasonDGPUQuotaImageUnsupported          = "dgpu_quota_image_unsupported"
 	ReasonAcceleratorDeviceSelectionRequired = "accelerator_device_selection_required"
@@ -127,6 +131,10 @@ const (
 	ReasonDegradedGPUsUsed     = "degraded_gpus_used"
 	ReasonPlacementRejected    = "placement_rejected"
 	ReasonEnginePortsExhausted = "engine_ports_exhausted"
+	// ReasonEnginePortTaken: the API port the deployment's own command
+	// states ({port}) is held on the node ({node}) by another instance or a
+	// listener its agent reports.
+	ReasonEnginePortTaken = "engine_port_taken"
 	// ReasonImageDriverTooOld: the node's NVIDIA driver ({driver}) is below
 	// the floor ({minimum_driver}) of the platform's own CUDA image the
 	// deployment runs ({image}, {framework} {framework_version}); the image
@@ -163,10 +171,12 @@ const (
 	// {idle_sec} or, taking turns, at the end of {max_serve_sec}); the
 	// residency arbiter puts them to sleep by those terms.
 	ReasonWaitingForYield = "waiting_for_yield"
-	// ReasonDGPUStartupMemory remains a wire code for persisted scheduling history.
+	// ReasonDGPUStartupMemory: legacy wire code retained for persisted
+	// scheduling history.
 	ReasonDGPUStartupMemory = "dgpu_startup_memory"
-	// ReasonDGPUStartupBudgetExceeded means {required_gib} cannot fit the
-	// engine's {budget_gib} share of a {quota_gib} GiB dGPU slice.
+	// ReasonDGPUStartupBudgetExceeded: estimated per-GPU startup memory
+	// ({required_gib} GiB) exceeds the engine's effective startup budget
+	// ({budget_gib} GiB) inside a {quota_gib} GiB dGPU slice.
 	ReasonDGPUStartupBudgetExceeded = "dgpu_startup_budget_exceeded"
 	// ReasonReservedForSleepers: the replica would fit on {node}'s cards
 	// {gpus} but deployments asleep there ({sleepers}: each one's {deployment}

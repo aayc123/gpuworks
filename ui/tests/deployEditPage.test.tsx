@@ -99,7 +99,7 @@ const draft = () => ({
   revision: "rev-1",
   locked: [
     "model_id", "template_id", "template_spec_source", "template_spec_name", "scenario", "engine",
-    "target_vendor", "name", "served_name", "model_source", "nnodes",
+    "target_vendor", "served_name", "model_source", "nnodes",
   ],
 });
 
@@ -249,7 +249,8 @@ test("the draft fills the form, and the first evaluation cannot replace what it 
   assert.equal(first.node_uuid, "node-uuid-1");
   assert.equal(first.name, "qwen-prod");
   assert.deepEqual(first.quick_params, { gpu_memory_utilization: 0.8 });
-  assert.deepEqual(first.quick_params_unset, ["enable_prefix_caching", "max_num_seqs"], "keys the deployment lacks get no default");
+  assert.deepEqual(first.quick_params_no_inherit, ["enable_prefix_caching", "max_num_seqs"], "keys the deployment lacks get no default");
+  assert.equal(first.quick_params_unset, undefined, "untouched draft blanks do not emit quick_params_unset");
   assert.equal(first.image, "example/vllm:test");
   assert.equal(calls.drafts, 1, "the draft is read once");
 });
@@ -307,13 +308,23 @@ test("the header names the deployment and its state; what it is stays locked", a
   await screen.findByText("Running");
   assert.equal(screen.getByText(deployLocale.edit.back).closest("a")?.getAttribute("href"), "/deployments?deployment=5");
   // identity controls are inside a disabled group, with the way to change them
-  assert.ok(nameInput().closest("fieldset.deploy-locked-group")?.disabled, "the name is locked");
+  assert.equal(nameInput().matches(":disabled"), false, "the deployment name is editable");
   assert.ok(servedInput().closest("fieldset.deploy-locked-group")?.disabled);
   const clone = screen.getAllByText(deployLocale.edit.lockedClone)[0].closest("a");
   assert.equal(clone?.getAttribute("href"), "/deploy?from=5");
   // replicas of a single-node deployment is editable
   assert.ok(replicasInput().closest("fieldset.deploy-locked-group") === null);
   assert.equal(replicasInput().disabled, false);
+});
+
+test("a locked model still explains cloning when both names are editable", async () => {
+  draftAnswer = async () => ({ ...draft(), locked: ["model_id"] });
+  await loaded();
+  assert.equal(nameInput().matches(":disabled"), false);
+  assert.equal(servedInput().matches(":disabled"), false);
+  const links = screen.queryAllByRole("link", { name: deployLocale.edit.lockedClone });
+  assert.equal(links.length, 1, "one hint for the locked controls");
+  assert.equal(links[0].getAttribute("href"), "/deploy?from=5");
 });
 
 test("a multi-node draft also locks its replicas and nodes, as the server lists", async () => {
@@ -365,16 +376,22 @@ test("review changes waits for a change, shows the plan, and the save goes to th
   await waitFor(() => assert.equal(screen.getByTestId("route").textContent, "/deployments?deployment=5"));
 });
 
-test("an edit that restarts nothing offers no way to apply and saves with a plain Save", async () => {
+test("renaming a deployment sends the reviewed name with a plain Save", async () => {
   const user = await loaded();
-  await user.clear(replicasInput());
-  await user.type(replicasInput(), "3");
+  planAnswer = async () => plan({ changes: [{ field: "name", layer: "live", from: "qwen-prod", to: "客服" }] });
+  await user.clear(nameInput());
+  await user.type(nameInput(), "客服");
   await waitFor(() => assert.equal(reviewButton().disabled, false));
   await user.click(reviewButton());
   const dialog = await screen.findByRole("dialog");
+  assert.equal(calls.dryRuns[0].body.deployment.name, "客服");
+  assert.equal(within(dialog).getAllByText("客服").length, 1);
   assert.equal(within(dialog).queryAllByRole("radio").length, 0);
   await user.click(within(dialog).getByRole("button", { name: deployLocale.edit.ok.save }));
   await waitFor(() => assert.equal(calls.saves.length, 1));
+  assert.equal(calls.saves[0].id, 5);
+  assert.equal(calls.saves[0].body.deployment.name, "客服");
+  assert.equal(calls.saves[0].body.deployment.served_name, "qwen-served");
   assert.ok(!("apply" in calls.saves[0].body), "no apply is sent where none is offered");
 });
 

@@ -296,19 +296,23 @@ test-host-env-adapters:
 test-runner-image-scripts:
 	python3 -B build/runner-images/test_prebuilt.py
 	python3 -B build/runner-images/test_tag_check.py
+	python3 -B build/runner-images/test_build_selection.py
 	python3 -B build/runner-images/test_ascend_reload_patch.py
+	python3 -B build/runner-images/test_cann_vllm_ascend_fixes.py
+	python3 -B build/runner-images/test_hggc_sglang_fixes.py
 	python3 -B build/runner-images/test_assert_requires.py
+	python3 -B build/maya-runner/test_adapter.py
 
 .PHONY: test-inference-template-assets
 test-inference-template-assets:
 	python3 -B internal/server/inferencecatalog/seed/testdata/qwen3-asr-910b/harness.py PatchTests.test_archive_and_worker
 	python3 -B build/inference-templates/test_layout.py
-	python3 -B -m unittest discover -s build/inference-templates/glm53-910c -p 'test_*.py'
-	python3 -B -m unittest discover -s build/inference-templates/glm53-910b -p 'test_*.py'
-	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ppu-810e -p 'test_*.py'
+	python3 -B build/test_inference_template_assets.py
 	python3 -B build/inference-templates/deepseek-v41-ppu-810e/build.py --check
-	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-ascend-910b -p 'test_*.py'
 	python3 -B build/inference-templates/deepseek-v41-ascend-910b/build.py --check
+	python3 -B build/inference-templates/muse-glimmer-1.5-ppu-810e/build.py --check
+	python3 -B -m unittest discover -s build/inference-templates/deepseek-v41-k100ai -p 'test_*.py'
+	python3 -B build/inference-templates/deepseek-v41-k100ai/build.py --check
 	python3 -B -m unittest discover -s test/runtime-wrapper-assets -p '*_test.py'
 
 .PHONY: test-strata-queue-assets

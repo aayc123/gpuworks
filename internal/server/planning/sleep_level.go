@@ -40,7 +40,7 @@ func SleepPreference(level int) string {
 // (SLEEP_MEMORY_LIMIT_INSUFFICIENT) cannot hold is refused, an auto one falls
 // back to L2. host nil knows nothing of the hosts and refuses nothing for
 // them.
-func ResolveSleepLevel(st *store.Store, dep *store.Deployment, named []store.Instance, pref string, host HostMemory) (int, *SleepRefusal) {
+func ResolveSleepLevel(st SleepLevelReader, dep *store.Deployment, named []store.Instance, pref string, host HostMemory) (int, *SleepRefusal) {
 	if pref == yieldpolicy.LevelL2 {
 		return proto.SleepLevelL2, nil
 	}
@@ -83,6 +83,12 @@ type SleepOrder struct {
 	// (lifecycle.Orders.Sightings): how long the guard holds an instance
 	// back counts from it when the timeline does not place the wake order.
 	Sightings WakeSightings
+	// Record, when set, builds the timeline entry written in the same
+	// transaction as the sleep order (store.WriteSleepOrder). It receives
+	// the resolved SleepOrdered (its resolved Level and, when some instances
+	// were held back, the instances put to sleep) and returns the entry to
+	// write; an empty Code writes the order alone.
+	Record func(SleepOrdered) store.EventRecord
 }
 
 // SleepOrdered is a sleep order written: the level it resolved to, and the
@@ -111,7 +117,7 @@ type SleepOrdered struct {
 // It is the one writer of sleep orders: no caller outside planning writes
 // them to the store (the budget sleep_order_writes_outside_planning), so
 // every sleep passes the guard against a wake in flight.
-func OrderSleep(st *store.Store, dep *store.Deployment, order SleepOrder, host HostMemory) (SleepOrdered, *SleepRefusal, error) {
+func OrderSleep(st SleepOrderStore, dep *store.Deployment, order SleepOrder, host HostMemory) (SleepOrdered, *SleepRefusal, error) {
 	if code := SleepEligibility(dep); code != "" {
 		return SleepOrdered{}, &SleepRefusal{Code: code, Params: map[string]any{"engine": dep.Engine}}, nil
 	}
@@ -150,11 +156,11 @@ func OrderSleep(st *store.Store, dep *store.Deployment, order SleepOrder, host H
 			return SleepOrdered{}, refusal, nil
 		}
 	}
-	if order.Instances == nil {
-		err = st.OrderDeploymentSleep(dep.ID, out.Level, order.Mode)
-	} else {
-		err = st.OrderInstancesSleepHeld(dep.ID, order.Instances, out.Level, order.Mode, order.Held)
+	var rec store.EventRecord
+	if order.Record != nil {
+		rec = order.Record(out)
 	}
+	err = st.WriteSleepOrder(dep, order.Instances, out.Level, order.Mode, order.Held, rec)
 	if err != nil {
 		return SleepOrdered{}, nil, err
 	}
@@ -212,19 +218,13 @@ func instancesNamed(insts []store.Instance, uuids []string) []store.Instance {
 	return out
 }
 
-// sleepLimitReads are the rows an L1 sleep's memory limit check reads.
-type sleepLimitReads interface {
-	GetModel(id uint) (*store.Model, error)
-	NodeByID(id uint) (*store.Node, error)
-}
-
 // l1MemoryLimitRefusal reads what L1MemoryLimitRefusal needs of dep: its
 // model's weights (for instances with no record of their launch's), the CPU
 // KV tier its stored launch runs with
 // (deploy.StoredKVCPUTierBytes) and its engine's process memory
 // (deploy.EngineProcessHostBytes). It reads nothing when no named instance
 // was launched with a memory limit.
-func l1MemoryLimitRefusal(reads sleepLimitReads, dep *store.Deployment, named []store.Instance) *SleepRefusal {
+func l1MemoryLimitRefusal(reads SleepLevelReader, dep *store.Deployment, named []store.Instance) *SleepRefusal {
 	limited := false
 	for i := range named {
 		limited = limited || named[i].MemoryLimit() > 0

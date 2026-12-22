@@ -83,7 +83,7 @@ func launchErrorField(fallback string, productErr *messages.ProductError) string
 	switch productErr.Code() {
 	case messages.ErrorVLLMOmniGlobalSleep:
 		return "sleepable"
-	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict,
+	case deploy.ErrorLaunchConfigConflict, deploy.ErrorLaunchConfigUnsetConflict, deploy.ErrorLaunchConfigTemplateConflict,
 		deploy.ErrorQuickParamJSON, deploy.ErrorQuickParamPath,
 		deploy.ErrorDataParallelGPUCount, deploy.ErrorDataParallelAttentionDivisor,
 		messages.ErrorKVOffloadTierUnsupportedByImage, messages.ErrorKVOffloadNeedsHMAOff:
@@ -99,7 +99,7 @@ func launchErrorField(fallback string, productErr *messages.ProductError) string
 		return FieldContainerShm
 	case messages.ErrorGPUUtilizationTooLow:
 		return "gpu_memory_utilization"
-	case messages.ErrorPDMooncakeImageUnsupported:
+	case messages.ErrorPDMooncakeImageUnsupported, messages.ErrorPDImageUnsupported:
 		return "image"
 	case messages.ErrorDGPUQuotaImageUnsupported:
 		return fieldVRAMLimit
