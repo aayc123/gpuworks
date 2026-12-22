@@ -11,6 +11,9 @@ If the two documents conflict, the code takes precedence. When you find an incon
 
 The parser (`ParseYAML`) follows these rules throughout this document:
 
+> [!IMPORTANT]
+> **Strict validation and lowercase normalization**: `ParseYAML` enforces `KnownFields(true)`, rejecting any typo or retired field on import. Case-insensitive fields (`model_id`, `source`, `engine`, `quantization`, `vendor`) are normalized to lowercase and must be unique within their scope.
+
 - **Unknown keys are rejected outright** (`KnownFields(true)`); retired fields cannot silently survive import.
 - A file contains exactly one YAML document.
 - Export (`MarshalYAML`) also validates first, so every exported document can be imported again.
@@ -18,6 +21,31 @@ The parser (`ParseYAML`) follows these rules throughout this document:
   normalized to lowercase before storage. model_id and spec names must be unique within their respective scopes.
 
 ## Overview
+
+```markmap
+# model.yaml (models[])
+## Model Metadata
+- model_id (unique org/repo ID)
+- display_title / parameter_count / architecture
+- input_modalities (text / image / audio / video)
+- context_length / kv_bytes_per_token / model_config
+- readme_zh_cn / readme_en
+- unsupported[] (explicit unavailability rules & reasons)
+## Specs (specs[])
+- Identity & Runtime: name / scenario / engine / image / image_sources
+- Weights & Components
+  - weights (quantization + sources[])
+  - weight_bytes / components[] / assets[]
+- Hardware Matching (gpus)
+  - vendor / cc / name regex
+- Container & Launch Controls
+  - args / env / entrypoint / pre_start_script
+  - shm_bytes / memlock_unlimited / start_timeout_sec
+  - cpu_limit_millis / memory_limit_bytes / docker_args
+- Executable Contracts
+  - placement (Starlark resolver)
+  - api (health_endpoint / operations[] / routes[])
+```
 
 ```yaml
 models:                       # FlatCatalog: a single top-level models list
@@ -126,6 +154,8 @@ models:                       # FlatCatalog: a single top-level models list
 | `env` | Nonempty keys | Container environment variables; values support `${VAR}` expansion |
 | `pd_mode` | Optional PD mode name (a name from `internal/server/pdmode`, such as `sglang-mooncake`); the mode's engine must equal `engine` | Once declared, the spec can only be deployed as PD disaggregation in that mode, and its `args` and `env` are what the model needs under PD. For the modes see [PD Disaggregation Deployment](../how-to/pd-disaggregation.md) |
 | `pd_roles` | Optional layout by role; requires `pd_mode`. Each role: `tp` (required, ≥ 1), `pp`, `nodes` (how many nodes one instance spans), `units` (initial instance count); the last three default to 1 | The PD deployment form is pre-filled with the roles and instances from it. See [PD Layout and Manual Command](#pd-版式与手工命令) |
+| `multi_node` | Optional object. `nodes` and `tp` are required. `pp` and `replicas` each default to 1. | Initial layout for an ordinary multi-node spec, such as `{nodes: 2, tp: 1, pp: 2, replicas: 1}`. Choose nodes and the rendezvous address at deployment time. |
+| `pd_policy` | Optional object with `fallback` and `kv_load_failure` | Initial failure policies supported by the selected PD mode. |
 | `manual_command` | Optional string, a shell script (not a JSON argv), ≤ 64 KiB | The manual command a deployment uses by default. A PD spec's script must reference `${GPUWORKS_PD_ROLE}`. See [PD Layout and Manual Command](#pd-版式与手工命令) |
 | `pre_start_argv` / `pre_start_script` | **Mutually exclusive**; argv entries are nonempty; script ≤ 64 KiB | Runs **inside the container** (not on the host), on **every container start**, before the engine starts: the agent writes it into `/gpuworks/pre-start.sh` (`/bin/sh`, `set -eu`, ending with `exec` of the engine command) and makes that the entrypoint. It sees the container's full environment: the spec's and the deployment's `env` and the accelerator variables the agent injects; `${GPUWORKS_*}` variables are [expanded](#变量展开) by the server at deploy time. Any failing step (a nonzero exit, an unset variable) makes the container exit before the engine starts, and the instance fails as an exited container with the output as evidence; if the wrapper itself cannot be written, the instance fails with `PRE_START_PREPARE_FAILED` |
 | `assets[]` | See below | Small files distributed with the package |
@@ -891,13 +921,13 @@ Warnings do not block import. A successful import response includes the same `wa
 - The image catalog (system image manifest) is a separate domain. For the format, see
   [Image Catalog and Inference Image Families](image-families.md#manifest-格式).
 
-<!-- translation-source-sha256: 987d33a952651d5b137a2c3a48aacfbf40b3efecfc00a4738e536304577ec69c # Inference Catalog model.yaml Syntax Reference -->
+<!-- translation-source-sha256: dc0c4964eb5c8dd06f357c008700466293c5a6c3016840750a5f8a700759f302 # Inference Catalog model.yaml Syntax Reference -->
 
-<!-- translation-source-sha256: 79a18bb26e45b993d195fe01087ba9566f53e634117deada735b9a7a0bcd2e6a ## Overview -->
+<!-- translation-source-sha256: bbb5b289ae22be1b58ec985de63b4f2945c762c102c6ce21b5f1efb32dc39aed ## Overview -->
 
 <!-- translation-source-sha256: d1cab9aa487c9a1159b67fd447e19bf5893c615e86468538eb50068dd1c9d3b7 ## Model-Level Fields -->
 
-<!-- translation-source-sha256: 3e050a5693fb46ef522f80f97cbeb107bf48ef54bcffce48423f28f0d5f3835f ## Spec-Level Fields -->
+<!-- translation-source-sha256: ad5f5a207d9977ebf4127634276c49c4968d57073a2c2bf90fca68e10046b27b ## Spec-Level Fields -->
 
 <!-- translation-source-sha256: c7802809c3d1a55c04b154b72206569ba0d5115d1b54316d2d1078865922bf53 ### args: Decode Known Parameters Into Fields and Pass Unknown Tokens Through Verbatim -->
 
@@ -944,6 +974,8 @@ Warnings do not block import. A successful import response includes the same `wa
 <!-- translation-source-sha256: 515ba8a77b40d4f5e932fc37eec50942028f131570481c4331a265f72fcc2dec ## Pre-Import Checks and Warnings -->
 
 <!-- translation-source-sha256: 439b1bcae33f36e507bd1217f4552947335ee6d22d0072b928a34e3ba1fbd9ac ## Validation Entry Points and Tools -->
+
+<!-- translation-localized-code-block: 3e5694a6529ca60afdc25493059eb0c8e8e71bdb9d0f46fd0424d00ded01e286 43b0a1c4a4f1e1a27284e8fc4fcad5773d4805262965453b6a8303852f9fb92e -->
 
 <!-- translation-localized-code-block: af007ac86b0112ecdaccb7a2ecf7dfb1426bdc6b3724cb644b7d4ac5188f6867 0ea2b12ae080ffebed1ecae5117c62853c7ecc31c89a9ad75bab6fba7eca6371 -->
 

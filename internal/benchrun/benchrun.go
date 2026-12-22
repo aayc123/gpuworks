@@ -90,11 +90,14 @@ func failureCode(err error) (string, map[string]any) {
 }
 
 type execution struct {
-	run             Run
-	hooks           Hooks
-	doc             search.Document
-	dc              dataset.Config
-	tok             *tokenizer.Tokenizer
+	run   Run
+	hooks Hooks
+	doc   search.Document
+	dc    dataset.Config
+	tok   *tokenizer.Tokenizer
+	// tokLoaded is what loadTokenizer loaded, as the evidence names it
+	// (metrics.EvidenceExecution.TokenizerLoaded); empty until it has run.
+	tokLoaded       string
 	warmupSucceeded int
 	warmupRecords   []loadgen.DetailRecord
 }
@@ -109,6 +112,9 @@ func (e *execution) execute(ctx context.Context) error {
 	doc, err := search.ParseDocument(e.run.Search)
 	if err != nil {
 		return fmt.Errorf("invalid search config: %w", err)
+	}
+	if e.dc.Kind != "agentic" {
+		doc = doc.WithLengthDefaults(e.dc.InputTokens, e.dc.OutputTokens)
 	}
 	e.doc = doc
 	if err := e.loadTokenizer(ctx); err != nil {

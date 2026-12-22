@@ -205,7 +205,9 @@ var writeRouteDocs = map[string]string{
 
 	"POST /api/v1/images/{}/nodes/{}/sync/retry": "重试节点镜像获取；节点间同步沿用记录的源节点与上次限速。重试本地导入需管理员重新提供 `source: local` 和 `archive_path`，空请求重试上次的本地文件返回 400 `IMAGE_ARCHIVE_PATH_REQUIRED`",
 
-	"POST /api/v1/inference-templates/clone": "克隆模板为可编辑的用户 spec",
+	"POST /api/v1/inference-templates/channels/{}": "用同样的三个字段导入指定档位及其依赖，保留渠道和版本。目录更新时返回 409，覆盖同名用户档位需明确传 `overwrite: true`。",
+
+	"POST /api/v1/inference-templates/clone": "克隆模板为可编辑的用户档位。传入 `source_model_id`，可同时指定 `spec_source` 和 `spec_name` 克隆单个档位。内置与用户档位同名时必须指定，否则返回 409",
 
 	"POST /api/v1/inference-templates/evaluate": "检查平铺 YAML 或目录包，不写入；请求与 `import` 相同，支持 `?overwrite=true`。返回 200 `{valid, errors, warnings}`；检查范围与结果见[导入前检查](#导入前检查)",
 
@@ -251,7 +253,7 @@ var writeRouteDocs = map[string]string{
 
 	"POST /api/v1/models/{}/download": "发起公共仓库下载：`storage_id` 选存储（省略为默认存储），本地存储再给 `node_uuid` 或 `node_uuids`，共享存储由一台写入节点下载一次；已经有这个模型的节点或共享存储不重新下载，全部已有时回 200 `{\"status\":\"present\"}`，否则回 202 `{\"status\":\"downloading\"}`",
 
-	"POST /api/v1/models/{}/download/cancel": "取消指定存储的模型下载（`storage_id`，本地存储另带 `node_uuid`）；保留已下载数据以供重试",
+	"POST /api/v1/models/{}/download/cancel": "取消指定存储的模型下载（`storage_id`，本地存储另带 `node_uuid`）；空体、纯空白与 `{}` 均选择默认存储，本地存储仍需 `node_uuid`；保留已下载数据以供重试",
 
 	"POST /api/v1/models/{}/metadata/refresh": "重新拉取模型元数据（config/README/logo）。什么都没读到时按来源站点的回答报错：404 `MODEL_REPO_NOT_FOUND` / `MODEL_REVISION_NOT_FOUND`、403 `MODEL_REPO_ACCESS_DENIED`（`params.host`、`params.repo`、`params.status` 为站点与它的 HTTP 状态码）；站点没有给出关于仓库的回答时 502 `MODEL_METADATA_UNREACHABLE` 或 `MODEL_METADATA_FORBIDDEN`",
 
@@ -423,7 +425,7 @@ var writeRouteDocs = map[string]string{
 
 	"PUT /api/v1/deployments/{}/dgpu": "调整单机 dGPU 部署的 `vram_limit_gib`，返回立即生效的 `live` 与待重启的 `pending` 实例；见[调整显存上限](#调整显存上限)",
 
-	"PUT /api/v1/deployments/{}/health-check": "开关部署的健康检查并设阈值：`{\"enabled\": true, \"threshold_sec\": 60}`（`threshold_sec` 1–600，省略或 0 保持当前）。开启要求模型提供 chat、completions、embedding 或 System One 决策，否则 400 `FIELD_INVALID`（`params.field` 为 `health_check`）；阈值越界 400 `FIELD_INVALID`；不重启实例，下一轮检查即按新设置。返回部署详情",
+	"PUT /api/v1/deployments/{}/health-check": "开关部署的健康检查并设阈值：`{\"enabled\": true, \"threshold_sec\": 60}`（`threshold_sec` 1–600，省略或 0 保持当前）。开启要求模型提供 chat、completions、embeddings、rerank 或 System One 决策，否则 400 `FIELD_INVALID`（`params.field` 为 `health_check`）；阈值越界 400 `FIELD_INVALID`；不重启实例，下一轮检查即按新设置。返回部署详情",
 
 	"PUT /api/v1/deployments/{}/node-replacement": "设置节点失联重调度的等待时间 `{\"after_sec\":600}`，0 为从不，否则 60–604800，200 返回同样的请求体；越界 400 `NODE_REPLACEMENT_INVALID`（`params.minimum`、`maximum`）；见[节点失联重调度](../how-to/node-failover.md)",
 

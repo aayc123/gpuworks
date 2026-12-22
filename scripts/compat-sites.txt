@@ -19,6 +19,10 @@ internal/server/hub/rpc_remote_error.go storageFilesLegacyPrefix
 internal/server/hub/rpc_remote_error.go legacyRPCError
 internal/server/hub/rpc_remote_error.go legacyUpgradeStatusCode
 
+# The server reads a peer copy's failure report from agents that predate
+# coded target reports (ADR 0127 decision 5).
+internal/server/store/peer_transfer_owner.go uncodedPeerFailureReportCode
+
 # Benchmarks on agents without a configurable request timeout.
 internal/server/api/benchmark_load.go legacyAgentRequestTimeout
 
@@ -34,3 +38,8 @@ internal/server/selfinstall/shared_root_migrate.go isLegacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go legacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go Installer.migrateLegacySharedRoot
 internal/server/selfinstall/shared_root_migrate.go Installer.legacyRootOwner
+
+# Control-plane members keep and serve the trust roots listed by a stopped
+# member's manifest of the earlier version until it publishes again (ADR 0148
+# decision 2).
+internal/server/app/material_manifest.go earlierMaterialManifest

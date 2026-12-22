@@ -3,6 +3,25 @@
 All endpoints under `/api/v1` follow the conventions in this document. Follow them when adding or modifying endpoints. `make check-api-conventions`
 (`scripts/apiconv`) checks the aspects that can be determined from types. For individual endpoint descriptions, see [api.md](api.md).
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["Control Plane Management API (/api/v1/*)"]
+        M1["Web Console Session Cookie"]
+        M2["Login JWT (/api/v1/auth/login)"]
+        M3["Platform API Token gwp_... (read / recoverable / write scope)"]
+        M1 --> MAPI["Nodes / Storage / Models / Deployments / Evaluations"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI-Compatible Gateway (/v1/* & /serve/<name>/*)"]
+        I1["Inference Token gw-... (tenant / deployment scope / priority class)"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **Do not mix credentials**: Management JWTs and platform tokens (`gwp_...`) work only on `/api/v1/*` and cannot call the `/v1/*` gateway; inference tokens (`gw-...`) work only on `/v1/*` and `/serve/*` and cannot call management APIs.
+
 ## Example: Sign In and Query the Inference Service List
 
 GPUWorks groups inference service configuration and running instances under deployments. Use `GET /api/v1/deployments` to query the deployment list.
@@ -142,8 +161,12 @@ The JSON bodies of management API writes (`POST`, `PUT`, `PATCH`) are read by on
   `TP` are the same field); the keys of a map (such as the variable names of `container_overrides.env`) and of an open field are compared as written. Bodies agents send (below) are not checked.
 - A sub-object with a named type is read by the same rules at every level, such as a deployment's `placement`:
   `placement.nnodes` is answered `REQUEST_FIELD_UNKNOWN`, and `placement.pd.roles.decode.replicas` carries its full path too.
-- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params` and
-  `container_overrides`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
+  A deployment's `container_overrides` is read the same way: `container_overrides.extra_mounts[0].readonly` is answered
+  `REQUEST_FIELD_UNKNOWN` (it is written `read_only`), and a `container_overrides.env.FLAG` value that is not a string is
+  answered `REQUEST_FIELD_TYPE`; in an edit request the paths start with `deployment.`. Evaluate returns these problems as
+  field errors (`ok: false`); create and edit answer 400 with the same code and path. Stored deployments are read as they
+  are, and the draft echoes only what these fields mean, so writing it back unchanged is still accepted.
+- Fields typed `any`, `map[string]any` or `json.RawMessage` are open (such as a deployment's `quick_params`): the endpoint judges the keys inside them by its own rules. A key in the wrong place is answered
   400 `REQUEST_FIELD_MISPLACED`. The `params.field` value names its path in the request, and `params.use` names the supported field:
   `quick_params.tensor_parallel_size`, for example, is written `placement.tp`, and `quick_params.served_model_name` is written `served_name`.
   If the operation has a dedicated endpoint, `params.use` can give its HTTP method and path, such as `PUT /api/v1/deployments/{id}/yield-policy`.
@@ -250,7 +273,7 @@ call, and reports:
 
 This check is included in `make test-unit`.
 
-<!-- translation-source-sha256: 9430ec1d83972f42a839d9a62667c21c0b2c4958de6d971ca86affe1f9247305 # HTTP API Conventions -->
+<!-- translation-source-sha256: a441b2524882d15be0e448de4665dced57470b216c0c7d3b79e5a064f9da4b19 # HTTP API Conventions -->
 
 <!-- translation-source-sha256: 4eedc84c97a083698f30bb59136ba3a9e08cd89a5611541a493d9654395a8762 ## Example: Sign In and Query the Inference Service List -->
 
@@ -266,7 +289,7 @@ This check is included in `make test-unit`.
 
 <!-- translation-source-sha256: f48d1e262baadf4e58cd76b542e243659f052e731b0b0c9089ff9ec9f5f92d51 ## Opaque Fields -->
 
-<!-- translation-source-sha256: af3c2288685cd8e5ddc95333e28a514415e7534555912a673fb2f0eb0b263179 ## Request Bodies -->
+<!-- translation-source-sha256: 8256c1a082c151f2cd040d0f5ed05a726f1ae1f73d84274537d228692e505fc9 ## Request Bodies -->
 
 <!-- translation-source-sha256: 45246930eb15fb28bdee8f1e45cdc066df26656c641684fb62651b59316c2f53 ## Errors -->
 
@@ -275,5 +298,7 @@ This check is included in `make test-unit`.
 <!-- translation-source-sha256: 921821f688ec08b0a3cd5e3ce7eff04a24b5abfec54fd5f633f165b4b17d7989 ### Refusals of Something Still in Use -->
 
 <!-- translation-source-sha256: bdd75ee5112cec32ed080569cff9a49c8a785efea72efb8951bb812243add9a4 ## Checks -->
+
+<!-- translation-localized-code-block: 467261b8e80caf36ac28fc7120dfdfa15bbb77b0ec496fff3fd31a6701089591 d6ae8d03c59b356f09f8df23c4f7380d385b726bdcd6ecf4538c971fbb5608c1 -->
 
 <!-- translation-localized-code-block: bae0e4c7d262a34ee3ef790d5e20acb056000102304e33d31fffd72989b4b11c 575be17f25555cdcb9a913a995f63b3814eab0f2391908631ca49f5fa2d37787 Translate password input prompt -->

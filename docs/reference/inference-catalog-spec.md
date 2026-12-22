@@ -11,6 +11,9 @@
 
 解析器（`ParseYAML`）的行为约定适用于全文档：
 
+> [!IMPORTANT]
+> **严格模式与小写归一**：`ParseYAML` 启用 `KnownFields(true)`，任何拼错或已退役的未知键都会直接拒绝导入；`model_id`、`source`、`engine`、`quantization`、`vendor` 等大小写不敏感字段统一转小写存储并在各自作用域内唯一。
+
 - **未知键直接拒绝**（`KnownFields(true)`），退役字段不可能静默存活于导入；
 - 一个文件恰好一个 YAML 文档；
 - 导出（`MarshalYAML`）同样先过校验，写出的文档一定能再导入；
@@ -18,6 +21,31 @@
   小写归一后存储，model_id、spec 名要求在各自范围内唯一。
 
 ## 总览
+
+```markmap
+# model.yaml (models[])
+## 模型级元数据
+- model_id (org/repo 唯一标识)
+- display_title / parameter_count / architecture
+- input_modalities (text / image / audio / video)
+- context_length / kv_bytes_per_token / model_config
+- readme_zh_cn / readme_en
+- unsupported[] (显式不可用声明与原因)
+## 档位规格 (specs[])
+- 基本信息: name / scenario / engine / image / image_sources
+- 权重与多组件
+  - weights (quantization + sources[])
+  - weight_bytes / components[] / assets[]
+- 硬件匹配 (gpus)
+  - vendor / cc / name 正则
+- 容器与启动控制
+  - args / env / entrypoint / pre_start_script
+  - shm_bytes / memlock_unlimited / start_timeout_sec
+  - cpu_limit_millis / memory_limit_bytes / docker_args
+- 可执行契约
+  - placement (Starlark resolver)
+  - api (health_endpoint / operations[] / routes[])
+```
 
 ```yaml
 models:                       # FlatCatalog：顶层只有一个 models 列表
@@ -126,6 +154,8 @@ models:                       # FlatCatalog：顶层只有一个 models 列表
 | `env` | 键非空 | 容器环境变量，值支持 `${VAR}` 展开 |
 | `pd_mode` | 可选，PD 模式名（`internal/server/pdmode` 的名字，如 `sglang-mooncake`）；模式的引擎必须与 `engine` 相同 | 声明后该 spec 只能以这个模式的 PD 分离部署，其 `args` 与 `env` 是模型在 PD 下需要的配置。模式见 [PD 分离部署](../how-to/pd-disaggregation.md) |
 | `pd_roles` | 可选，按角色写版式；必须同时写 `pd_mode`。每个角色：`tp`（必填，≥ 1）、`pp`、`nodes`（一个实例跨几台节点）、`units`（初始实例数），后三项缺省为 1 | PD 部署表单据此预填角色与实例。见 [PD 版式与手工命令](#pd-版式与手工命令) |
+| `multi_node` | 可选对象，`nodes` 和 `tp` 必填，`pp` 和 `replicas` 默认取 1 | 普通多机档位的初始布局，例如 `{nodes: 2, tp: 1, pp: 2, replicas: 1}`。部署时选择节点和主节点地址。 |
+| `pd_policy` | 可选对象，支持 `fallback` 和 `kv_load_failure` | 为 PD 部署预填当前模式支持的故障处理策略。 |
 | `manual_command` | 可选字符串，shell 脚本（不是 JSON argv），≤ 64 KiB | 部署默认使用的手工命令。PD spec 的脚本必须引用 `${GPUWORKS_PD_ROLE}`。见 [PD 版式与手工命令](#pd-版式与手工命令) |
 | `pre_start_argv` / `pre_start_script` | **二选一**；argv 项非空；script ≤ 64 KiB | 在**容器内**（不是宿主机）执行，**每次容器启动**都跑一遍，跑完才启动引擎：agent 把它写进 `/gpuworks/pre-start.sh`（`/bin/sh`、`set -eu`，最后 `exec` 引擎命令）并设为 entrypoint。能用容器的全部环境变量：spec 与部署的 `env`，以及 agent 注入的加速卡变量；`${GPUWORKS_*}` 变量由服务端在部署时[展开](#变量展开)。任何一步失败（非零退出、未定义变量）都让容器在引擎启动前退出，实例以容器退出失败，输出作为证据；包装脚本本身写不出时实例以 `PRE_START_PREPARE_FAILED` 失败 |
 | `assets[]` | 见下 | 随包分发的小文件 |

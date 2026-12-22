@@ -118,11 +118,13 @@
      | `debug_session`：运行中的调试会话 | 只在 leader 上 | 会话记录本成员网关的请求、拉起本成员能联系到的节点；换主后旧 leader 上的会话停不掉，新 leader 也看不到它 |
      | `event_retention`：部署事件保留 | 只在 leader 上 | 每个成员重复删除复制库 |
      | `usage_rollup`：token 用量的日汇总（`RollupUsageDay`、`usage_rolled_days`）与保留（`RetainUsage`） | 只在 leader 上 | 用量行与已汇总标记在复制库里，一个成员写；从 `opsStats` 的统计循环拆出，本成员 stats.db 的汇总与保留留在每个成员 |
+     | `metering`：计量卡时的采样与计量小时的关闭 | 只在 leader 上 | 卡时在调度事务里写，旧 leader 的写入被调度代拒绝；关闭写复制库，一个成员做（ADR 0103） |
      | `usage_backfill`：从请求日志一次性回填用量 | 只在 leader 上 | 回填写复制库的用量与唯一一行进度（`UsageRollupState`），读的是当时 leader 自己的请求日志 |
      | `extension_scheduling_holds`、`extension_plugins` | 只在 leader 上 | 调度保持写复制库；插件进程服务只有 leader 回答的业务请求并写推送状态 |
      | `benchmarks`：评测准入与 server 发压执行（[ADR 0124](0124-benchmark-runs-queue-on-conflict.md) 新增，已实施） | 只在 leader 上 | 执行协程不属于任期，换主后仍在旧 leader 上发压，新 leader 取消不到；启动恢复在每个成员上运行，follower 重启会把 leader 正在执行的运行写失败 |
      | `node_queues`：报告队列落库 | 每个成员 | 落的是本成员持有的会话的报告；没有会话的成员队列为空 |
-     | `ops_statistics` | 每个成员 | 本成员 stats.db 的写入、汇总与保留；把本成员服务过的请求的 token 增量加进复制库（`AddUsage`，各成员只加自己的增量）；卡时在调度事务里写，旧 leader 的写入被调度代拒绝（ADR 0103） |
+     | `ops_statistics` | 每个成员 | 本成员 stats.db 的写入、汇总与保留，以及分析卡时的采样（leader 上由 `metering` 采样） |
+     | `usage_flush`：token 用量写出 | 每个成员 | 每分钟把本成员服务过的请求的 token 增量加进复制库，各成员只加自己的增量（ADR 0103） |
      | `ops_scheduling_replay`、`self_logs` | 每个成员 | 本成员内存里的调度活动与本成员的服务器日志，别的成员没有 |
      | `replicated_settings_follow`：复制库设置的跟随（2026-12-09 由 `telemetry_follow` 改名并扩展，GWKS-804） | 每个成员 | 设置在复制库里，应用它们的是本成员自己的数据保留、导出器，集群上还有本成员的更新检查、用量上报与出站传输 |
      | `replicated_settings_seed`：集群上用本成员 `server.yaml` 补写复制库还没有的四项设置（ADR 0120 决策 6） | 只在 leader 上 | 写复制库；只写不存在的行 |
@@ -167,6 +169,7 @@
      | `debug_session` | Forgets | 任期结束时会话随之结束，结束原因写进复制库的会话记录（集群上 `leader_change`，单机 `server_stopped`），不在下一个任期接着采集；采集的文件留在运行它的成员上，按 [ADR 0120](0120-member-local-data-in-a-cluster.md) 决策 3 诊断包的规则处理；下一个任期开始时把仍记为打开的会话（旧 leader 没来得及写结束的）记为随换主结束，新 leader 显示这条记录。诊断信息收集同样只在发起时的任期内运行，读记录走任期视图：任期结束时正在进行的收集被停下，在最终写入时限内记为失败，原因码 `DIAGNOSTICS_COLLECTION_TERM_ENDED`，不在下一个任期接着收集，由管理员重新发起；两个任期之间发起的收集以同一个码拒绝（503）；进程停止时留下的运行中收集读出为失败 `DIAGNOSTICS_COLLECTION_INTERRUPTED`，下一个任期开始时按此写回（GWKS-1024） | T1 |
      | `batches` | Resumes | 库里未完成的批次，从检查点接着执行；在途请求重发，没有部分结果文件的成员从头执行 | 缺口 |
      | `usage_rollup` | Resumes | 还没汇总的已结束日（`usage_rolled_days`），每个任期从保留期的起点重新找 | 缺口 |
+     | `metering` | Resumes | 计量周期与写出者的行（`metering_periods`、`metering_writers`）：每一遍从最后一个关闭的小时接着关；一分钟分几个经调度代护栏的事务写出；被任期打断的一分钟不在它所在小时的 `card_samples` 里，写了一部分的仍计在 `partial_samples` 里 | M1 |
      | `usage_backfill` | Resumes | 回填进度（`UsageRollupState`）；读的是当时 leader 自己的请求日志 | 缺口 |
      | `extension_plugins` | Resumes | 任期开始时、任何插件启动之前从库里重新读回推送状态（最新代数的推送表、生效的覆盖、掉线记录）；被另一个任期取代的任期不再写入，它还在处理的推送或覆盖以 `PLUGIN_STATE_TERM_ENDED` 拒绝、重新提交；下一个任期按本成员保存的包重新启动每个已启用的常驻插件，还在健康门里的升级在任期结束时回滚 | 缺口 |
      | `extension_scheduling_holds` | Resumes | 库里的调度保持：每个任期从对整个集群的一遍开始 | 缺口 |
@@ -698,7 +701,7 @@
 
 ## 补充（2026-12-10）：管理面不随业务代际拆装
 
-状态：提议中。解决 GWKS-1091、GWKS-1090；保持 GWKS-1079 的行为。下文的「ADR 0141」指 2026-12-13 撤出 ADR 目录的那份提议稿（0141 号不再使用），它重写成 ADR 时这里改到新编号。与 [ADR 0137](0137-membership-and-cluster-generation.md) 同日的补充（基准线、投票成员多数、加入者发起的更换）一起实施。
+状态：提议中。解决 GWKS-1091、GWKS-1090；保持 GWKS-1079 的行为。与 [ADR 0137](0137-membership-and-cluster-generation.md) 同日的补充（基准线、投票成员多数、加入者发起的更换）一起实施。
 
 **背景。** 成员的注册监听上有两组路由。
 - 业务关闭时也提供的一组，在关闭态的路由器上（`internal/server/app/joined_closed.go:176-213`）：材料接收、注册来源、成员观察与诊断、证书续期。
@@ -706,7 +709,7 @@
 
 后果：
 
-- 整个集群业务关闭时，管理员无法经接口列出、移除、更换成员，也无法发邀请，现场不能自救（GWKS-1091）。ADR 0141 之后数据档不再关闭成员，但信任根、成员关系与资格确认的到期仍可能关闭全部成员，正是这时最需要管理接口。
+- 整个集群业务关闭时，管理员无法经接口列出、移除、更换成员，也无法发邀请，现场不能自救（GWKS-1091）。ADR 0148 之后数据档不再关闭成员，但信任根、成员关系与资格确认的到期仍可能关闭全部成员，正是这时最需要管理接口。
 - 启动时注册监听有一段空档（GWKS-1090）。成员启动时先开一个只答事实的注册监听（`prepareClosedFactsListener`，`internal/server/app/joined_closed.go:57-67`）。分类阶段装材料时（`assembleClosedMemberMaterials`，`internal/server/app/joined_classification.go:329`）经 `replaceClosedEnrollment`（`joined_closed.go:215`）把它关掉，新的关闭态监听要到 `runJoinedMaterialLifecycle` 里才启动（`internal/server/app/joined_material_lifecycle.go:182-209`）。这段时间同一地址上没有监听，加入请求以「连接被拒绝」失败，加入命令不重试，立即结束。每次重建材料生命周期都会再出现一次。关闭态与业务态之间的切换已经在同一个监听上换处理器（`adoptPreparedHandler`、`withdrawPreparedHandler`，`internal/server/app/enrollment_server.go:99-133`），没有这个空档。
 
 19. **管理面是控制面的一部分，只依赖信任根与数据库，不随业务代际拆装。**
@@ -714,8 +717,8 @@
     - **仍然关闭管理面的关闭原因。** 下面这些原因说的是本成员的数据、时钟或身份不可信，不是「业务暂停」，管理路由与业务一样拒绝：
       - 被取代（ADR 0137 决策 15）：回 `CLUSTER_DATA_SUPERSEDED`。包括 `enrollment/certificate` 与 `.../recover`：旧数据里还承认、恢复时已吊销的密钥，不会从被取代的成员拿到新证书。
       - 时钟偏差超过上限（决策 12）：回 `CLUSTER_CLOCK_SKEW`，读写都拒绝，因为邀请的期限与会话的到期都用本成员的时钟（`tx.NowFunc()`、`managementSessionByHash(..., time.Now())`）。
-      - 本成员不在准入中或准入被吊销（成员关系的原因），以及本成员有信任根档的否定结论（ADR 0141 决策 3）：回 503 `CLUSTER_UNAVAILABLE`，参数 `reason` 为本成员的关闭原因。
-      - 成员间的读路由同样适用，逐类写明：基准线路由（`/_cluster/baseline`）在上面这些原因下都拒绝，被取代成员的应有集合来自旧数据，身份不可信的成员给出的清单也不可信。持有方的字节路由（ADR 0141 决策 1）在被取代时拒绝（旧数据里还承认恢复时已吊销的密钥）；时钟偏差超限时只拒绝还不是数据库成员的调用方（读取窗口按本成员的时钟判断，ADR 0137 2026-12-10 补充决策 19）；有信任根档否定结论时照常给，因为读的一方按摘要核对字节。本成员没有准入或准入已被吊销时同样拒绝。这些拒绝说的是持有者自己，不是调用方，所以回 503，带「无结论」的拒绝标签（名字以 ADR 0141 决策 1 为准），码与上面相同：`CLUSTER_DATA_SUPERSEDED`、`CLUSTER_CLOCK_SKEW`、`CLUSTER_UNAVAILABLE`（参数 `reason`）；关闭原因的码放在 ADR 0141 决策 1 为持有方路由定下的拒绝码响应头里，取回方按头里的码判断，不解析正文；取回方换下一个持有者。结果按「送达、没有结论、ReadForbidden、NotHeld」的优先顺序判断：没有持有者给出字节、而有持有者回了 503 或 429，或带码的 403 与 404 同时出现，或有持有者回了 200 而正文在传输中失败时，这一项的结果是没有结论；`ReadForbiddenError` 要求至少一个带码的 403，且其余每个被问的持有者都回了带码的 403 或不可达；正文完整到达而摘要不符或超长的持有者，在本次取回里按不可达算。没有结论是 ADR 0137 决策 19 规定的取回四种结果之一，类型为 `*memberdata.NoVerdictError`，既不是 `NotHeldError` 也不是 `ReadForbiddenError`；加入者重试它直到 `CLUSTER_JOIN_BASELINE_STALLED`，`STALLED` 带上持有者的关闭码，已在集群里的成员把它与 NotHeld 一样处理。被问的持有者只取自在读取点上准入未吊销的成员，所以已被移除、仍在运行的成员回的 503 挡不住加入。403 `MATERIAL_READ_FORBIDDEN` 只用于调用方自己的准入（已吊销、过了读取窗口等）。持有方一侧的实现落在 ADR 0141 决策 1。
+      - 本成员不在准入中或准入被吊销（成员关系的原因），以及本成员有信任根档的否定结论（ADR 0148 决策 3）：回 503 `CLUSTER_UNAVAILABLE`，参数 `reason` 为本成员的关闭原因。
+      - 成员间的读路由同样适用，逐类写明：基准线路由（`/_cluster/baseline`）在上面这些原因下都拒绝，被取代成员的应有集合来自旧数据，身份不可信的成员给出的清单也不可信。持有方的字节路由（ADR 0148 决策 1）在被取代时拒绝（旧数据里还承认恢复时已吊销的密钥）；时钟偏差超限时只拒绝还不是数据库成员的调用方（读取窗口按本成员的时钟判断，ADR 0137 2026-12-10 补充决策 19）；有信任根档否定结论时照常给，因为读的一方按摘要核对字节。本成员没有准入或准入已被吊销时同样拒绝。这些拒绝说的是持有者自己，不是调用方，所以回 503，带「无结论」的拒绝标签（名字以 ADR 0148 决策 1 为准），码与上面相同：`CLUSTER_DATA_SUPERSEDED`、`CLUSTER_CLOCK_SKEW`、`CLUSTER_UNAVAILABLE`（参数 `reason`）；关闭原因的码放在 ADR 0148 决策 1 为持有方路由定下的拒绝码响应头里，取回方按头里的码判断，不解析正文；取回方换下一个持有者。结果按「送达、没有结论、ReadForbidden、NotHeld」的优先顺序判断：没有持有者给出字节、而有持有者回了 503 或 429，或带码的 403 与 404 同时出现，或有持有者回了 200 而正文在传输中失败时，这一项的结果是没有结论；`ReadForbiddenError` 要求至少一个带码的 403，且其余每个被问的持有者都回了带码的 403 或不可达；正文完整到达而摘要不符或超长的持有者，在本次取回里按不可达算。没有结论是 ADR 0137 决策 19 规定的取回四种结果之一，类型为 `*memberdata.NoVerdictError`，既不是 `NotHeldError` 也不是 `ReadForbiddenError`；加入者重试它直到 `CLUSTER_JOIN_BASELINE_STALLED`，`STALLED` 带上持有者的关闭码，已在集群里的成员把它与 NotHeld 一样处理。被问的持有者只取自在读取点上准入未吊销的成员，所以已被移除、仍在运行的成员回的 503 挡不住加入。403 `MATERIAL_READ_FORBIDDEN` 只用于调用方自己的准入（已吊销、过了读取窗口等）。持有方一侧的实现落在 ADR 0148 决策 1。
       其余关闭原因（资格确认到期、别的来源的材料或信任根结论、升级保持）都不关管理面。契约测试对每个管理路由逐个断言：上面几种关闭态下拒绝并带对应的码，其余关闭态下由本成员回答。
     - **一个进程一个注册监听。** 注册监听在进程里只开一次：启动时开的事实监听就是之后的注册监听，事实、关闭态、业务态的路由都经同一个处理器原子换装，`replaceClosedEnrollment` 的关、开不再出现，材料生命周期重建时也一样。两个阶段的 TLS 配置若不同，经 `tls.Config.GetConfigForClient` 换装，不重开监听；业务切换时 `adoptPreparedHandler` 拒绝 TLS 变化（`sameEnrollmentTLS`）的规则不变。实施时先核对启动的两个阶段 TLS 配置是否确实不同。
     - **加入命令的重试。** 只对两类连接层错误在加入自己的期限内退避重试：连接被拒绝；握手之前或握手中连接被重置或读到 EOF，且没有收到任何 TLS 告警。收到任何 TLS 告警（包括 `bad_certificate`、`certificate_revoked`、`unknown_ca`），或核对服务端证书失败，立即失败；证书、准入、密钥被拒绝仍立即失败（ADR 0137 决策 8）。
@@ -732,7 +735,7 @@
       - 不在网络上新增登录入口；没有会话时用下一条的本地命令。
     - **业务关闭期间取得新的管理会话：本地命令（产品负责人 2026-12-10 决定：做法 (b)，由命令行自己授权；另外的 (a)、(c) 见取舍）。** 关闭前已经登录的会话在有效期内照常可用（核对只读库）。登录本身是业务路由，整个集群关闭时没有会话的管理员用这条命令。
       - **命令** `gpuworks admin-session`，与 `reset-password` 并列。在成员主机上以 root 执行就是授权，没有再一步的批准。参数：`--user USER`（默认 `admin`），`--data DIR`（与 `reset-password` 同样的查找顺序）。
-      - **怎么签发。** 副本库同一时刻只属于 server 进程（副本库上的维护命令要求 server 已停止），所以这条命令不像 `reset-password` 那样经 `app.ServingBackend` 自己打开数据库（那要求 server 已停止，且集群成员上拒绝），而是经本机 server 的本地套接字 `<data>/admin-session.sock` 请求签发；业务关闭的成员上 server 进程照常在运行。server 在打开数据库之后就监听它，与管理面一样不随业务代际拆装；套接字按对端的 uid 判断（Linux 的 `SO_PEERCRED`），只接受 uid 0，别的用户连上即拒，不靠文件权限。套接字文件在 `memberdata` 的登记表里登记为本成员的、不复制的数据（ADR 0141 决策 3），server 监听之前先删掉残留的那个。Linux 上套接字路径至多 108 字节，`--data` 很长时 `<data>/admin-session.sock` 放不下；所以两端都经数据目录的一个打开的描述符寻址（`/proc/self/fd/<n>/admin-session.sock`），路径长短与 `--data` 无关，测试用一个超过 108 字节的数据目录。不用抽象命名空间的套接字：任何进程都能先占用那个名字。这条路径的规则：server 在监听的整个生命期里保持数据目录的描述符打开，并防止 `*os.File` 的终结器把它关掉，否则描述符号被重用时，这条路径会指向别的文件；Go 的 `UnixListener` 在 `Close` 时按同一路径删除套接字，所以关闭时先关监听、再关描述符（或者 `SetUnlinkOnClose(false)` 之后用 `unlinkat` 删除）；残留的套接字只在拿到数据目录的锁之后才删。非 Linux 的构建与不带集群运行时的构建没有控制面集群：server 不监听这个套接字，命令以 `ADMIN_SESSION_NOT_A_MEMBER` 结束。server 用 `CreateManagementSession` 为这个账户建会话：它在复制库上的普通事务里写入，受写入守卫约束（本成员自己的准入须有效，`internal/server/store/replicated_writer_guard.go`），不在业务写入屏障下（屏障只在 `withBusinessWriteTx` 一类路径上），所以业务关闭的成员上照常能写；要数据库多数提交。实施时给它加一个带期限的上下文（10 秒），测试在业务关闭的成员上断言写入成功。
+      - **怎么签发。** 副本库同一时刻只属于 server 进程（副本库上的维护命令要求 server 已停止），所以这条命令不像 `reset-password` 那样经 `app.ServingBackend` 自己打开数据库（那要求 server 已停止，且集群成员上拒绝），而是经本机 server 的本地套接字 `<data>/admin-session.sock` 请求签发；业务关闭的成员上 server 进程照常在运行。server 在打开数据库之后就监听它，与管理面一样不随业务代际拆装；套接字按对端的 uid 判断（Linux 的 `SO_PEERCRED`），只接受 uid 0，别的用户连上即拒，不靠文件权限。套接字文件在 `memberdata` 的登记表里登记为本成员的、不复制的数据（ADR 0148 决策 3），server 监听之前先删掉残留的那个。Linux 上套接字路径至多 108 字节，`--data` 很长时 `<data>/admin-session.sock` 放不下；所以两端都经数据目录的一个打开的描述符寻址（`/proc/self/fd/<n>/admin-session.sock`），路径长短与 `--data` 无关，测试用一个超过 108 字节的数据目录。不用抽象命名空间的套接字：任何进程都能先占用那个名字。这条路径的规则：server 在监听的整个生命期里保持数据目录的描述符打开，并防止 `*os.File` 的终结器把它关掉，否则描述符号被重用时，这条路径会指向别的文件；Go 的 `UnixListener` 在 `Close` 时按同一路径删除套接字，所以关闭时先关监听、再关描述符（或者 `SetUnlinkOnClose(false)` 之后用 `unlinkat` 删除）；残留的套接字只在拿到数据目录的锁之后才删。非 Linux 的构建与不带集群运行时的构建没有控制面集群：server 不监听这个套接字，命令以 `ADMIN_SESSION_NOT_A_MEMBER` 结束。server 用 `CreateManagementSession` 为这个账户建会话：它在复制库上的普通事务里写入，受写入守卫约束（本成员自己的准入须有效，`internal/server/store/replicated_writer_guard.go`），不在业务写入屏障下（屏障只在 `withBusinessWriteTx` 一类路径上），所以业务关闭的成员上照常能写；要数据库多数提交。实施时给它加一个带期限的上下文（10 秒），测试在业务关闭的成员上断言写入成功。
       - **会话。** 只属于 `--user` 指定的、已存在的账户（默认租户里的账户，ADR 0094 决策 3），不新建任何应急账户；账户须是平台管理员、未停用、未锁定，经 `AccountRefusal` 检查，与登录时相同（ADR 0100 决策 7）。时效固定 15 分钟（空闲与最长时效都是 15 分钟，是常量，不新增事实），不续期，过了要再执行一次命令。命令把会话凭据与到期时刻打印到标准输出：凭据作为管理会话 cookie，用于注册监听上的 `cluster_management` 路由，业务开放时也可用于控制台。凭据不写日志、不写文件。
       - **审计。** server 按仓库现有的审计做法写一行 `audit=true` 的日志（与插件管理、维护日志的应用同一种）：动作 `local_admin_session`、账户、执行者（命令带来的 `SUDO_USER`，没有时为 `root`）、本成员、会话到期时刻，不含凭据。[ADR 0104](0104-audit-events.md) 的审计表落地之后，同一次签发还在建会话的同一事务里追加一条 `auth.sign_in` 事件（经 `store.Audit`，`credential_ref` 是这个会话的引用；没有网络对端，`client_addr` 为空）；在那之前只有这一行日志。
       - **拒绝都带码，不挂起。**

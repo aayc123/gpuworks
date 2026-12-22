@@ -33,6 +33,9 @@ const (
 	// ErrorTerminalAgentDisconnected ends a web terminal whose stream from
 	// the node's agent was cut under the shell (sent in the exit message).
 	ErrorTerminalAgentDisconnected = "TERMINAL_AGENT_DISCONNECTED"
+	// ErrorTerminalInputFailed ends a web terminal whose shell stopped
+	// taking input on the node (sent in the exit message).
+	ErrorTerminalInputFailed = "TERMINAL_INPUT_FAILED"
 	// ErrorCardNotOwned answers an operator making schedulable a card that is
 	// not the node's to use (lent to a virtual machine, without a driver).
 	ErrorCardNotOwned = "CARD_NOT_OWNED"
@@ -380,6 +383,7 @@ const (
 	ErrorImageArchiveURLPolicyBlocked           = "IMAGE_ARCHIVE_URL_POLICY_BLOCKED"
 	ErrorImageArchiveURLNotDeclared             = "IMAGE_ARCHIVE_URL_NOT_DECLARED"
 	ErrorMonitorRangeInvalid                    = "MONITOR_RANGE_INVALID"
+	ErrorMonitorMetricInvalid                   = "MONITOR_METRIC_INVALID"
 	ErrorMonitorGroupInvalid                    = "MONITOR_GROUP_INVALID"
 	ErrorMonitorAggregationInvalid              = "MONITOR_AGGREGATION_INVALID"
 	ErrorMonitorSeriesTooLarge                  = "MONITOR_SERIES_TOO_LARGE"
@@ -503,6 +507,7 @@ const (
 	ErrorNodeRequirementsUnmet       = messages.ErrorNodeRequirementsUnmet
 	ErrorPlacementStrategyInvalid    = messages.ErrorPlacementStrategyInvalid
 	ErrorDeploymentNeverFits         = messages.ErrorDeploymentNeverFits
+	ErrorGPUUtilizationTooLow        = messages.ErrorGPUUtilizationTooLow
 	ErrorNodeRequirementsNotEditable = messages.ErrorNodeRequirementsNotEditable
 )
 

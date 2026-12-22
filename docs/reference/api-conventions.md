@@ -3,6 +3,25 @@
 `/api/v1` 下的接口都遵守本文的约定。新增或修改接口时照此执行，`make check-api-conventions`
 （`scripts/apiconv`）会对能从类型上读出来的部分做检查。逐个接口的说明见 [api.md](api.md)。
 
+```mermaid
+flowchart LR
+    subgraph Mgmt["管理控制面 API (/api/v1/*)"]
+        M1["Web 控制台会话 Cookie"]
+        M2["登录 JWT (/api/v1/auth/login)"]
+        M3["平台 API 令牌 gwp_...（按 read / recoverable / write 限权）"]
+        M1 --> MAPI["节点 / 存储 / 模型 / 部署 / 评测管理"]
+        M2 --> MAPI
+        M3 --> MAPI
+    end
+    subgraph Infer["OpenAI 兼容推理网关 (/v1/* 与 /serve/<名称>/*)"]
+        I1["推理服务令牌 gw-...（绑定租户 / 部署范围 / 优先级类）"]
+        I1 --> IAPI["Chat / Embeddings / Rerank / Batch / Tokenize"]
+    end
+```
+
+> [!WARNING]
+> **两套凭据不可混用**：管理面 JWT 与平台令牌（`gwp_...`）仅用于 `/api/v1/*`，不能调用 `/v1/*` 推理网关；推理令牌（`gw-...`）仅用于 `/v1/*` 与 `/serve/*`，不能调用管理 API。
+
 ## 示例：登录并查询推理服务列表
 
 GPUWorks 把推理服务的配置和运行实例归在“部署”下。查询部署列表使用 `GET /api/v1/deployments`，
@@ -142,8 +161,12 @@ curl --fail-with-body -sS "$API_URL/api/v1/deployments/7" \
   任意层级都查。接口声明的字段按解码时的大小写不敏感规则比较（`tp` 与 `TP` 是同一个字段）；map 的键（如
   `container_overrides.env` 的变量名）与开放字段里的键按原样比较。agent 发来的请求体（见下）不查。
 - 有具名类型的子对象逐层按同样的规则读，例如部署的 `placement`：`placement.nnodes` 报 `REQUEST_FIELD_UNKNOWN`，
-  `placement.pd.roles.decode.replicas` 同样带完整路径。
-- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`、`container_overrides`），
+  `placement.pd.roles.decode.replicas` 同样带完整路径。部署的 `container_overrides` 也是这样：
+  `container_overrides.extra_mounts[0].readonly` 报 `REQUEST_FIELD_UNKNOWN`（应写 `read_only`），
+  `container_overrides.env.FLAG` 的值不是字符串时报 `REQUEST_FIELD_TYPE`；编辑请求里路径以 `deployment.` 开头。
+  评估把这些问题作为字段错误返回（`ok: false`），创建与编辑回 400，码与路径相同。已存的部署按原样读，
+  草稿只回显这些字段的含义，原样写回仍被接受。
+- 类型为 `any`、`map[string]any` 或 `json.RawMessage` 的字段是开放的（如部署的 `quick_params`），
   里面的键由接口按自己的规则判断。放错地方的键回 400 `REQUEST_FIELD_MISPLACED`，`params.field` 是它在请求里的路径，
   `params.use` 指出应使用的字段，例如 `quick_params.tensor_parallel_size` 应写成 `placement.tp`，`quick_params.served_model_name` 应写成 `served_name`。
   如果该操作有专用接口，`params.use` 可以给出 HTTP 方法和路径，例如 `PUT /api/v1/deployments/{id}/yield-policy`。
