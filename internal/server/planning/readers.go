@@ -29,7 +29,7 @@ type SourceAuthReader interface {
 // ImagePullPlanReader is the narrow store read surface ImagePullPlanFor needs.
 type ImagePullPlanReader interface {
 	PullSettingsReader
-	ImageRefReader
+	ResolveImageRef(ref string) (*store.Image, error)
 	ImageNode(imageID, nodeID uint) (*store.ImageNode, error)
 	ImageCopies(ref string, templateSources []string) []string
 }
@@ -203,6 +203,7 @@ type EvaluateReader interface {
 type LaunchPlanReader interface {
 	EvaluateReader
 	ImagePullPlanReader
+	ImageRefReader
 	catalogSelectionKVReader
 	ContainerResourcePolicy() store.ContainerResourcePolicy
 }
