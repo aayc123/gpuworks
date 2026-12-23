@@ -491,7 +491,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	next.Sleepable = req.Sleepable
 	launchInputsChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
 		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image || next.Sleepable != dep.Sleepable
-	if launchInputsChanged && next.Sleepable {
+	if launchInputsChanged && (shape != deploymentShapeSingle || next.Sleepable) {
 		// Check the sleep incompatibility on every shape before host backing.
 		// Other fit refusals keep their existing shape-specific validation.
 		if fitErr := a.deployments().CheckStoredCanEverFit(ctx, &next, nextReqs); deployment.IsOmniGlobalSleepRefusal(fitErr) {

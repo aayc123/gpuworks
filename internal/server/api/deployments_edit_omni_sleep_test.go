@@ -40,28 +40,34 @@ func TestEditingDistributedDeploymentToOmniSleepIsRefused(t *testing.T) {
 			return r.pdAutoBody("omni-pd", `{}`, `{}`, `,"extra_args":"--omni"`)
 		}},
 	} {
-		t.Run(shape.name, func(t *testing.T) {
-			r := newAutoRig(t, 4)
-			installEditOmniImage(t, r)
-			dep := r.mustCreate(t, editOmniBody(shape.body(r)))
-			draft := r.draft(t, dep.ID)
-			edit := draft.Deployment
-			edit.Sleepable = true
-			request := dto.DeploymentEditRequest{Deployment: edit, BaseRevision: draft.Revision, Apply: "none"}
-			for _, dryRun := range []bool{true, false} {
-				path := fmt.Sprintf("/api/v1/deployments/%d", dep.ID)
-				if dryRun {
-					path += "?dry_run=1"
+		for _, globalFlag := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/global-flag=%v", shape.name, globalFlag), func(t *testing.T) {
+				r := newAutoRig(t, 4)
+				installEditOmniImage(t, r)
+				dep := r.mustCreate(t, editOmniBody(shape.body(r)))
+				draft := r.draft(t, dep.ID)
+				edit := draft.Deployment
+				if globalFlag {
+					edit.ExtraArgs += " --enable-sleep-mode"
+				} else {
+					edit.Sleepable = true
 				}
-				rec := r.do(r.session, http.MethodPut, path, jsonOf(t, request))
-				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"VLLM_OMNI_GLOBAL_SLEEP_UNSUPPORTED"`) {
-					t.Fatalf("edit (dry run %v) = %d %s, want Omni global-sleep refusal", dryRun, rec.Code, rec.Body.String())
+				request := dto.DeploymentEditRequest{Deployment: edit, BaseRevision: draft.Revision, Apply: "none"}
+				for _, dryRun := range []bool{true, false} {
+					path := fmt.Sprintf("/api/v1/deployments/%d", dep.ID)
+					if dryRun {
+						path += "?dry_run=1"
+					}
+					rec := r.do(r.session, http.MethodPut, path, jsonOf(t, request))
+					if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"VLLM_OMNI_GLOBAL_SLEEP_UNSUPPORTED"`) {
+						t.Fatalf("edit (dry run %v) = %d %s, want Omni global-sleep refusal", dryRun, rec.Code, rec.Body.String())
+					}
 				}
-			}
-			stored := r.storedDeployment(t, dep.ID)
-			if stored.Sleepable {
-				t.Fatal("refused edit persisted sleepable=true")
-			}
-		})
+				stored := r.storedDeployment(t, dep.ID)
+				if stored.Sleepable || strings.Contains(stored.ExtraArgs, "--enable-sleep-mode") {
+					t.Fatal("refused edit persisted global sleep")
+				}
+			})
+		}
 	}
 }
