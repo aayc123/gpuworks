@@ -76,9 +76,9 @@ func wantTranslationExample(t *testing.T, name string, example wireExample) {
 
 // The template page of both TranslateGemma models, read as a client reads
 // it: the built-in catalog goes into the store the way the server loads it,
-// and the detail of each model shows, for every spec, the English to Chinese
-// example with its one language-coded part. The generic example, whose
-// content is the string "Hello", is the request both models answered 400.
+// and each NVIDIA spec shows the English to Chinese example with its one
+// language-coded part. PPU specs use their adapted template and publish
+// per-turn language arguments with English to Spanish defaults.
 func TestTranslateGemmaTemplateDetailShowsTheLanguageCodedExample(t *testing.T) {
 	catalog, err := seed.Catalog()
 	if err != nil {
@@ -133,7 +133,29 @@ func TestTranslateGemmaTemplateDetailShowsTheLanguageCodedExample(t *testing.T) 
 			if len(spec.API.Operations) != 1 || spec.API.Operations[0].Type != "openai.chat" {
 				t.Fatalf("%s/%s operations = %+v", modelID, spec.Name, spec.API.Operations)
 			}
-			wantTranslationExample(t, modelID+"/"+spec.Name, spec.API.Operations[0].Example)
+			op := spec.API.Operations[0]
+			if strings.Contains(spec.Name, "-ppu-") {
+				var body struct {
+					Model    string
+					Stream   bool
+					Messages []struct{ Role, Content string }
+					Kwargs   map[string]string `json:"chat_template_kwargs"`
+				}
+				if err := json.Unmarshal(op.Example.Request["body"], &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Model != "<served-model>" || !body.Stream || len(body.Messages) != 1 ||
+					body.Messages[0].Role != "user" || body.Messages[0].Content != "Hello" ||
+					body.Kwargs["source_lang_code"] != "en" || body.Kwargs["target_lang_code"] != "es" {
+					t.Fatalf("%s/%s PPU example = %s", modelID, spec.Name, op.Example.Request["body"])
+				}
+				if !strings.Contains(op.Example.Curl, `"chat_template_kwargs":{"source_lang_code":"en","target_lang_code":"es"}`) ||
+					!strings.Contains(op.Example.Python, `"target_lang_code": "es"`) {
+					t.Fatalf("%s/%s snippets lost language defaults", modelID, spec.Name)
+				}
+				continue
+			}
+			wantTranslationExample(t, modelID+"/"+spec.Name, op.Example)
 		}
 	}
 }

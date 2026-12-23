@@ -14,6 +14,9 @@ type Contract struct {
 	// Routes are the engine's own HTTP interfaces outside the registered
 	// operations (routes.go). Only a callable engine declares them.
 	Routes []Route `yaml:"routes,omitempty" json:"routes,omitempty"`
+	// ChatContinuousUsageStats declares whether the served chat endpoint accepts
+	// stream_options.continuous_usage_stats. Omitted on older snapshots.
+	ChatContinuousUsageStats *bool `yaml:"chat_continuous_usage_stats,omitempty" json:"chat_continuous_usage_stats,omitempty"`
 	// TokenizerRef names a verified, commit-pinned tokenizer repository when
 	// the served weights do not include an independent tokenizer vocabulary.
 	// Benchmark auto resolution prefers an available node copy to this source.
@@ -62,6 +65,8 @@ type Operation struct {
 	// content. It only shapes the generated usage example
 	// (chatExampleContent); requests are never changed by it.
 	ExampleContent []ExampleContentPart `yaml:"example_content,omitempty" json:"example_content,omitempty"`
+	// UserTurnKwargs describes arguments accepted per user turn by this spec.
+	UserTurnKwargs *UserTurnKwargs `yaml:"user_turn_kwargs,omitempty" json:"user_turn_kwargs,omitempty"`
 }
 
 // ExampleContentPart is one content part of a declared chat example: a text
