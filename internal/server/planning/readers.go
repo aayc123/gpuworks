@@ -7,7 +7,6 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/modelcache"
 	"gpuworks.ai/gpuworks/internal/server/nodelabel"
 	"gpuworks.ai/gpuworks/internal/server/store"
-	"gpuworks.ai/gpuworks/pkg/topoparse"
 )
 
 // Narrow store read/write contracts for planning, grouped by theme.
@@ -29,7 +28,7 @@ type SourceAuthReader interface {
 // ImagePullPlanReader is the narrow store read surface ImagePullPlanFor needs.
 type ImagePullPlanReader interface {
 	PullSettingsReader
-	ResolveImageRef(ref string) (*store.Image, error)
+	ImageRefReader
 	ImageNode(imageID, nodeID uint) (*store.ImageNode, error)
 	ImageCopies(ref string, templateSources []string) []string
 }
@@ -103,7 +102,7 @@ type GPUAllocationsReader interface {
 type NodeSnapshotReader interface {
 	GPUAllocationsReader
 	DeploymentPolicy() store.DeploymentPolicy
-	NodeTopology(nodeID uint) *topoparse.Topology
+	NodeTopologyJSON(nodeID uint) string
 }
 
 // FleetAllocationsReader reads the facts needed to derive per-GPU allocations
@@ -156,6 +155,16 @@ type SleepOrderStore interface {
 	WriteSleepOrder(dep *store.Deployment, uuids []string, level int, mode string, held bool, rec store.EventRecord) error
 }
 
+// YieldSleepStore is the store surface OrderYieldGroup and YieldForWake need
+// to validate and atomically write a group of holder sleep orders.
+type YieldSleepStore interface {
+	SleepLevelReader
+	DeploymentInstancesReader
+	wakeOrderReads
+	eventWrites
+	OrderYieldSleeps(orders []store.YieldSleep) (int, error)
+}
+
 // WakeAdmissionReader reads the facts needed to admit waking sleepers onto their cards.
 type WakeAdmissionReader interface {
 	GPUAllocationsReader
@@ -203,7 +212,6 @@ type EvaluateReader interface {
 type LaunchPlanReader interface {
 	EvaluateReader
 	ImagePullPlanReader
-	ImageRefReader
 	catalogSelectionKVReader
 	ContainerResourcePolicy() store.ContainerResourcePolicy
 }

@@ -11,8 +11,8 @@ import (
 )
 
 // translateGemmaSpecs are the TranslateGemma templates and how many specs
-// each has. Every one of them is held to the example below, so a spec added
-// to either model is too.
+// each has. NVIDIA specs use the content-part example below. PPU specs
+// use the adapted chat template and are checked in the runtime contract tests.
 var translateGemmaSpecs = map[string]int{
 	"google/translategemma-4b-it":  2,
 	"google/translategemma-27b-it": 3,
@@ -33,9 +33,9 @@ func jsonKeys(object map[string]json.RawMessage) []string {
 // generic example, whose content is the string "Hello", the 4B and the 27B
 // model both answered 400, the lookup of an empty language code having
 // failed in the template, and so they did to a text part without the two
-// codes. The templates therefore declare an English to Chinese example, the
-// request both models answered with the translation, and the structured
-// request, the curl snippet and the Python snippet of every spec all send it.
+// codes. NVIDIA templates declare an English to Chinese example that both
+// models answered with a translation. The structured request and both
+// snippets send that example.
 //
 //	go test -count=1 -v -run '^TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart$' ./internal/server/inferencecatalog/seed
 func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
@@ -54,6 +54,11 @@ func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
 			found[model.ModelID]++
 			name := model.ModelID + "/" + spec.Name
 			chat := specOperation(t, model.ModelID, spec, inferenceapi.OperationChat)
+			// PPU profiles preserve language pairs through user_turn_kwargs.
+			// Their request defaults and generated examples are covered separately.
+			if chat.UserTurnKwargs != nil {
+				continue
+			}
 			if chat.Endpoint != "/v1/chat/completions" || chat.Mode != "stream" {
 				t.Fatalf("%s operation = %+v", name, chat)
 			}
