@@ -258,3 +258,28 @@ func TestTemplateReplayAcceptsSingleCardOmniOmittingDefaultTP(t *testing.T) {
 	replay.imageCapabilities = deploy.ImageCapabilities{EngineVersion: "0.30.0"}
 	assertTemplateReason(t, replay.verify(rank, allocation, &desired), templateexport.ReasonLaunchMissing)
 }
+
+func TestTemplateReplayUsesTheLaunchImagesKVDeclaration(t *testing.T) {
+	dep := &store.Deployment{ID: 1, Engine: "vllm", Image: "registry.example/fixture:memory", NNodes: 1,
+		Placement: `{"tp":1}`, QuickParams: `{"kv_offloading_size":8}`}
+	rank := templateRank{instance: store.Instance{UUID: "leader", NNodes: 1}}
+	allocation := templateAllocation{node: &store.Node{GPUs: []store.GPU{{Index: 0, Vendor: "ascend", MemoryTotal: 64 << 30}}}, indexes: []int{0}}
+	model := &store.Model{Name: "fixture", WeightBytes: 1 << 30}
+	req, _, _, err := planning.DeploymentLaunch(dep, nil, allocation.node, model, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Topology.NNodes = 1
+	req.ImageKV = deploy.ImageKVOffload{Image: dep.Image, Engine: dep.Engine, Vendor: "ascend", MemoryTier: "supported"}
+	plan, err := planning.ResolveAllocatedLaunch(req, allocation.indexes, 1, req.Placement.Parallelism(1), 30000, nil, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired := proto.InstanceDesiredState{UUID: rank.instance.UUID, DeploymentID: dep.ID, Image: dep.Image, APIPort: 30000, ResolvedLaunch: plan.Resolved}
+	replay := templateReplay{dep: dep, image: dep.Image, model: model, imageCapabilities: deploy.ImageCapabilities{KVOffload: req.ImageKV}}
+	if err := replay.verify(rank, allocation, &desired); err != nil {
+		t.Fatal(err)
+	}
+	replay.imageCapabilities.KVOffload = deploy.ImageKVOffload{}
+	assertTemplateReason(t, replay.verify(rank, allocation, &desired), templateexport.ReasonLaunchChanged)
+}
