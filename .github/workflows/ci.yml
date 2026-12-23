@@ -134,8 +134,13 @@ jobs:
         if: matrix.shard == 1
       - run: make check-libvgpu
         if: matrix.shard == 1
-      - run: make test-inference-template-assets
+      - name: Test inference template assets with CPU PyTorch
         if: matrix.shard == 1
+        run: |
+          python3 -m venv "$RUNNER_TEMP/inference-template-test"
+          "$RUNNER_TEMP/inference-template-test/bin/python" -m pip install \
+            --index-url https://download.pytorch.org/whl/cpu 'torch==2.6.0+cpu'
+          PATH="$RUNNER_TEMP/inference-template-test/bin:$PATH" make test-inference-template-assets
       - run: make test-sglang-video-cancel-assets
         if: matrix.shard == 1
       - run: npm ci --no-audit --no-fund
