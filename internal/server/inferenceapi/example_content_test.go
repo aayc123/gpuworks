@@ -161,9 +161,9 @@ func TestExampleContentDeclaration(t *testing.T) {
 // content of its one user message, in the structured request and in both
 // snippets, whichever mode it runs in. The request defaults stay beside it.
 func TestChatExampleSendsTheDeclaredContentParts(t *testing.T) {
-	for _, tc := range []struct{ mode, stream, python string }{
-		{"stream", "true", "True"},
-		{"sync", "false", "False"},
+	for _, tc := range []struct{ mode, stream string }{
+		{"stream", "true"},
+		{"sync", "false"},
 	} {
 		example, err := BuildExample(Operation{
 			Type: OperationChat, Mode: tc.mode,
@@ -199,7 +199,7 @@ func TestChatExampleSendsTheDeclaredContentParts(t *testing.T) {
         }
     ],
     "model": "svc",
-    "stream": ` + tc.python + `,
+    "stream": ` + tc.stream + `,
     "temperature": 0
 }`
 		if got := pythonPayload(t, example.Python); got != wantPayload {

@@ -27,15 +27,9 @@ func jsonKeys(object map[string]json.RawMessage) []string {
 	return keys
 }
 
-// TranslateGemma's chat template reads the content of the user message as a
-// list of exactly one part and looks that part's source_lang_code and
-// target_lang_code up in its language table. A text has neither: sent the
-// generic example, whose content is the string "Hello", the 4B and the 27B
-// model both answered 400, the lookup of an empty language code having
-// failed in the template, and so they did to a text part without the two
-// codes. NVIDIA templates declare an English to Chinese example that both
-// models answered with a translation. The structured request and both
-// snippets send that example.
+// The NVIDIA examples for both TranslateGemma models specify English to
+// Chinese translation in one text part. Check that the structured request
+// and both snippets send the same content and language codes.
 //
 //	go test -count=1 -v -run '^TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart$' ./internal/server/inferencecatalog/seed
 func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
@@ -90,8 +84,7 @@ func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
 			if got, want := jsonKeys(messages[0]), []string{"content", "role"}; !reflect.DeepEqual(got, want) || string(messages[0]["role"]) != `"user"` {
 				t.Errorf("%s message = %s", name, body["messages"])
 			}
-			// The content is a list, not the string the template refuses, of
-			// exactly one part: a text with both language codes.
+			// The content has one text part with both language codes.
 			var parts []map[string]json.RawMessage
 			if err := json.Unmarshal(messages[0]["content"], &parts); err != nil {
 				t.Fatalf("%s content is not a list of parts: %s, %v", name, messages[0]["content"], err)
@@ -117,18 +110,14 @@ func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
 				t.Errorf("%s curl:\n%s\nwant:\n%s", name, example.Curl, wantCurl)
 			}
 
-			// The Python snippet posts a payload that is the same request:
-			// its literal differs from the JSON in the spelling of true only.
-			_, after, assigned := strings.Cut(example.Python, "\npayload = ")
-			payload, rest, sent := strings.Cut(after, "\nresponse = requests.post(base_url + \"/v1/chat/completions\", headers=headers, json=payload)\n")
+			// The Python snippet posts the same JSON body to the chat endpoint.
+			_, after, assigned := strings.Cut(example.Python, "\npayload = json.loads(r'''\n")
+			payload, rest, sent := strings.Cut(after, "\n''')\nresponse = requests.post(base_url + \"/v1/chat/completions\", headers=headers, json=payload)\n")
 			if !assigned || !sent || !strings.HasPrefix(rest, "response.raise_for_status()") {
 				t.Fatalf("%s python does not post a payload to the chat endpoint:\n%s", name, example.Python)
 			}
-			if strings.Count(payload, `"stream": True`) != 1 {
-				t.Errorf("%s python payload does not spell stream as Python:\n%s", name, payload)
-			}
 			var posted, stated any
-			if err := json.Unmarshal([]byte(strings.Replace(payload, `"stream": True`, `"stream": true`, 1)), &posted); err != nil {
+			if err := json.Unmarshal([]byte(payload), &posted); err != nil {
 				t.Fatalf("%s python payload: %v\n%s", name, err, payload)
 			}
 			if err := json.Unmarshal(request.Body, &stated); err != nil {
@@ -138,8 +127,7 @@ func TestTranslateGemmaChatExampleSendsOneLanguageCodedTextPart(t *testing.T) {
 				t.Errorf("%s python payload:\n%s\nis not the request %s", name, payload, request.Body)
 			}
 
-			// It is the declaration that does this: without it the example
-			// falls back to the text both models refused.
+			// Without the declaration the example sends the generic text.
 			undeclared := chat
 			undeclared.ExampleContent = nil
 			generic, err := inferenceapi.BuildExample(undeclared, exampleModel)
