@@ -39,7 +39,7 @@ func newRefusalRig(t *testing.T, tweak func(*Deps)) refusalRig {
 	// The event bus and the agent connect handler are what every server
 	// wires (app.go); without them GET /api/v1/events and GET
 	// /api/v1/agent/connect would only show the router's panic recovery.
-	d := Deps{Store: st, Bus: st.Bus, AuthSigner: signer, Monitor: &fakeMonitorService{},
+	d := Deps{Store: st, Bus: st.Bus, AuthSigner: signer, ComputeContainers: computeContainersOn(st), Monitor: &fakeMonitorService{},
 		AgentConnect: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }}
 	if tweak != nil {
 		tweak(&d)
@@ -143,6 +143,8 @@ var refusalsProvenElsewhere = map[refusalPair]string{
 	{"POST /api/v1/cluster/invitations", "CLUSTER_UNAVAILABLE"}:                                "TestEnrollmentIdentityRefusalComesBeforeWork",
 	{"POST /api/v1/cluster/enrollment/certificate", "CLUSTER_UNAVAILABLE"}:                     "TestEnrollmentIdentityRefusalComesBeforeWork",
 	{"POST /api/v1/cluster/enrollment/certificate/recover", "CLUSTER_UNAVAILABLE"}:             "TestEnrollmentIdentityRefusalComesBeforeWork",
+	{"POST /api/v1/cluster/enrollment/certificate", "CLUSTER_DATABASE_BUSY"}:                   "TestABusyDatabaseIsARefusalBeforeWorkOfTheCertificateRoutes",
+	{"POST /api/v1/cluster/enrollment/certificate/recover", "CLUSTER_DATABASE_BUSY"}:           "TestABusyDatabaseIsARefusalBeforeWorkOfTheCertificateRoutes",
 	{"GET /api/v1/cluster/members", "CLUSTER_MEMBERSHIP_UNAVAILABLE"}:                          "TestClusterMembershipUnavailableIsARefusalOnlyBeforeTheChange",
 	{"POST /api/v1/cluster/members/remove", "CLUSTER_MEMBERSHIP_UNAVAILABLE"}:                  "TestClusterMembershipUnavailableIsARefusalOnlyBeforeTheChange",
 	{"POST /api/v1/cluster/members/replace", "CLUSTER_MEMBERSHIP_UNAVAILABLE"}:                 "TestClusterMembershipUnavailableIsARefusalOnlyBeforeTheChange",

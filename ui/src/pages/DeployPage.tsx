@@ -1,16 +1,13 @@
+import { ConsoleIcon } from "../ui-kit/consoleIcons";
+import { Skeleton } from "../components/ui/skeleton";
+import { Segmented } from "../ui-kit/Segmented";
+import { OptionSelect } from "../ui-kit/OptionSelect";
+import { useDeployForm, useDeployWatch, DeployField, DeployForm as DeploymentForm } from "../ui-kit/form/DeployForm";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Form, Result, Segmented, Select, Skeleton, Space, Typography } from "antd";
+import CommunityConfiguration from "./inferenceTemplates/CommunityConfiguration";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import {
-  api,
-  usePolling,
-  type ImageCatalogEntry,
-  type ImageSeries,
-  type List,
-  type Model,
-  type Node,
-} from "../api";
+import { api, usePolling, type ImageCatalogEntry, type ImageSeries, type List, type Model, type Node } from "../api";
 import PageHeader from "../components/PageHeader";
 import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
 import { Notice } from "../ui-kit/Notice";
@@ -38,7 +35,8 @@ import {
 import DeployEditConfirmModal from "./deploy/DeployEditConfirmModal";
 import { DeployEditContext } from "./deploy/DeployEditContext";
 import { cloneIdentity, templateSpecKey } from "./deploy/deployDraftValues";
-import { DeployEditBack, DeployEditTitle } from "./deploy/DeployEditTitle";
+import { DeployEditBack, DeployEditTitle, DeployUnopened } from "./deploy/DeployEditTitle";
+import { eligibilityRefusal } from "../deploymentCapabilities";
 import useDeployDraftSetup from "./deploy/useDeployDraftSetup";
 import useDeployEditMode, { type OpenedDeployment } from "./deploy/useDeployEditMode";
 import useDeploymentDraft from "./deploy/useDeploymentDraft";
@@ -53,6 +51,7 @@ import useTemplateWeightSource from "./deploy/useTemplateWeightSource";
 import useDeployImageState from "./deploy/useDeployImageState";
 import DeployExpertTabs from "./deploy/DeployExpertTabs";
 import DeploySubmitBar from "./deploy/DeploySubmitBar";
+import DeployRiskReview from "./deploy/DeployRiskReview";
 import DeploySubmissionError from "./deploy/DeploySubmissionError";
 import useDeploymentIdentity from "./deploy/useDeploymentIdentity";
 import useDeployFormChanges from "./deploy/useDeployFormChanges";
@@ -75,44 +74,38 @@ import "./deploy/deployEdit.css";
 // or from=<id> (clone it and modify the copy) it first reads the deployment's
 // draft, and fills the same form from it.
 export default function DeployPage() {
+  const { search } = useLocation();
+  const query = useMemo(() => deploymentQuery(search), [search]);
+  // Keep the ticket and acknowledgements local to one exact release.
+  // Changing a locator must also discard any pending confirmation.
+  if (query.communityQuery) {
+    return <CommunityConfiguration key={search} query={query.communityQuery} />;
+  }
+  return <DeploymentEditor {...query} />;
+}
+
+function DeploymentEditor({ queryEditID, queryFromID }: ReturnType<typeof deploymentQuery>) {
   const { t } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { queryEditID, queryFromID } = useMemo(
-    () => deploymentQuery(location.search),
-    [location.search],
-  );
   const openID = queryEditID ?? queryFromID;
   const { state, reload } = useDeploymentDraft(openID);
   if (!openID) return <DeployForm />;
   if (state.status === "error") {
     const missing = state.error instanceof APIError && state.error.status === 404;
-    return (
-      <div className="deploy-page">
-        <Result
-          status={missing ? "404" : "error"}
-          title={t(missing ? "edit.notFound" : "edit.loadFailed")}
-          subTitle={apiErrorText(tCommon, state.error)}
-          extra={
-            <Button type="primary" onClick={() => navigate("/deployments")}>
-              {t("edit.backToList")}
-            </Button>
-          }
-        />
-      </div>
-    );
+    return <DeployUnopened title={t(missing ? "edit.notFound" : "edit.loadFailed")} detail={apiErrorText(tCommon, state.error)} />;
   }
   if (state.status !== "ready" || state.id !== openID) {
     return (
       <div className="deploy-page" aria-busy="true">
-        <Typography.Text type="secondary" role="status">
+        <span role="status" className="text-fg-muted">
           {t("edit.loading")}
-        </Typography.Text>
-        <Skeleton active paragraph={{ rows: 10 }} />
+        </span>
+        <div className="grid gap-3">{Array.from({ length: 10 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div>
       </div>
     );
   }
+  const cloneRefusal = queryEditID ? undefined : eligibilityRefusal(tCommon, state.draft.clone_eligible);
+  if (cloneRefusal) return <DeployUnopened title={t("edit.cloneUnavailable")} detail={cloneRefusal} />;
   return (
     <DeployForm
       key={`${queryEditID ? "edit" : "from"}-${openID}`}
@@ -130,8 +123,6 @@ export default function DeployPage() {
 function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   const { t, i18n } = useTranslation("deploy");
   const { t: tCommon } = useTranslation("common");
-  const [form] = Form.useForm();
-  const watchOptions = { form, preserve: true } as const;
   const navigate = useNavigate();
   const location = useLocation();
   const { queryTemplateID, querySpecName, querySpecSource, queryModelID, queryFocus } =
@@ -168,15 +159,17 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     if (opened.mode === "edit") return values;
     return cloneIdentity(values);
   });
+  const form = useDeployForm(initialValues);
+  const watchOptions = { form, preserve: true } as const;
   const touchedRef = useRef(false);
   // The form never lists the fleet: what the online nodes carry comes from
   // the server's facets, and the few nodes the draft names are read one by
   // one (knownNodes, below).
   const fleet = useNodeFacets(ONLINE, 15000);
   const knownNodesRef = useRef<Node[]>([]);
-  const targetVendor = Form.useWatch("target_vendor", watchOptions) as string | undefined;
+  const targetVendor = useDeployWatch("target_vendor", watchOptions) as string | undefined;
   const nodeSelectionMode =
-    Form.useWatch("node_selection_mode", watchOptions) || "manual";
+    useDeployWatch<string | undefined>("node_selection_mode", watchOptions) || "manual";
   const routingPolicies = usePolling(api.routingPolicies, 0);
   // The timeout an empty start timeout field follows is its placeholder: the
   // one the server resolved for the draft without a deployment value (the
@@ -204,10 +197,10 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     });
   const images = usePolling<List<ImageCatalogEntry>>(api.imageVersions, 30000);
   const imageSeries = usePolling<List<ImageSeries>>(api.images, 30000);
-  const selectedNodeUUID = Form.useWatch("node_uuid", watchOptions);
+  const selectedNodeUUID = useDeployWatch<string | undefined>("node_uuid", watchOptions);
   // The default engine is the server's answer (evaluate's defaults), not a
   // literal here: an empty engine travels as omitted and the server picks.
-  const selectedEngine = (Form.useWatch("engine", watchOptions) ||
+  const selectedEngine = (useDeployWatch("engine", watchOptions) ||
     "") as string;
   const engines = useDeployProfiles(
     targetVendor, selectedEngine, nodeSelectionMode === "pd", initialValues,
@@ -219,18 +212,18 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
       form.setFieldValue("sleepable", false);
     }
   }, [engines.loading, engineProfile, form]);
-  const formValues = (Form.useWatch([], watchOptions) || {}) as Record<
+  const formValues = (useDeployWatch([], watchOptions) || {}) as Record<
     string,
     unknown
   >;
-  const selectedImage = Form.useWatch("image", watchOptions);
-  const imageMode = Form.useWatch("image_mode", watchOptions) as
+  const selectedImage = useDeployWatch<string | undefined>("image", watchOptions);
+  const imageMode = useDeployWatch("image_mode", watchOptions) as
     ImageSelectionMode | undefined;
-  const selectedSeriesID = Form.useWatch("image_series_id", watchOptions) as
+  const selectedSeriesID = useDeployWatch("image_series_id", watchOptions) as
     number | undefined;
-  const selectedVersionID = Form.useWatch("image_version_id", watchOptions) as
+  const selectedVersionID = useDeployWatch("image_version_id", watchOptions) as
     number | undefined;
-  const selectedModelID = Form.useWatch("model_id", watchOptions);
+  const selectedModelID = useDeployWatch<number | undefined>("model_id", watchOptions);
   // The page never lists the models: the picker searches them, and the
   // chosen one is read (and kept fresh) by id.
   const selectedModelRead = usePolling<Model | null>(
@@ -288,7 +281,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
   // The node whose facts the page renders: the form's pick in manual mode,
   // and in automatic mode the server's selection (the form field stays empty;
   // display only, the create confirms the selection explicitly).
-  const distributedNodes = Form.useWatch("distributed_nodes", watchOptions);
+  const distributedNodes = useDeployWatch("distributed_nodes", watchOptions);
   const knownNodes = useNodeLookup([
     selectedNodeUUID,
     evalResult?.selected_node?.uuid,
@@ -352,7 +345,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     mode: nodeSelectionMode,
     capability: selectedPartitionCapability,
     nodes: knownList,
-    nnodes: Form.useWatch("nnodes", watchOptions),
+    nnodes: useDeployWatch("nnodes", watchOptions),
     distributedNodes,
     enabled: opened?.mode !== "edit",
   });
@@ -388,7 +381,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
     enabled: !opened,
   });
 
-  const { submit, submitting, submitError } = useDeploySubmit({
+  const { submit, submitting, submitError, riskReview, closeRiskReview } = useDeploySubmit({
     form,
     nodes: knownList,
     engineProfile,
@@ -414,29 +407,23 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
           )
         }
         breadcrumbTitle={opened ? <DeployEditTitle opened={opened} compact /> : undefined}
-        description={opened ? t(`edit.description.${opened.mode}`) : t("page.description")}
+        description={opened ? t(`edit.description.${opened.mode}`) : undefined}
         parents={[<Link key="list" to="/deployments">{t("common:navigation.deployments")}</Link>]}
         extra={
-          <Space size={16}>
+          <span className="inline-flex items-center gap-[16px]">
             {opened && <DeployEditBack opened={opened} />}
-            <Segmented
-              value={deployMode}
-              onChange={(value) => setDeployMode(value as "quick" | "expert")}
-              options={[
+            <Segmented value={deployMode} onChange={(value) => setDeployMode(value as "quick" | "expert")} options={[
                 { value: "quick", label: t("page.mode.quick") },
                 { value: "expert", label: t("page.mode.expert") },
-              ]}
-            />
-          </Space>
+              ]} label={t("page.mode.quick")} />
+          </span>
         }
       />
       <DeployEditContext.Provider value={editMode.context}>
       <EngineDecidesContext.Provider value={engineDecidesParamKeys}>
       <CompositeFlagParamsContext.Provider value={compositeFlagParams}>
-      <Form
+      <DeploymentForm
         form={form}
-        layout="vertical"
-        initialValues={initialValues}
         onValuesChange={handleValuesChange}
       >
         {selectedTemplate && selectedTemplateSpec && (
@@ -460,6 +447,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
         <DeployNoOperationsNotice
           model={selectedModel}
           templateOperations={selectedTemplateSpec?.spec.api?.operations}
+          templateRoutes={selectedTemplateSpec?.spec.api?.routes}
         />
         <fieldset className="deploy-structured-fields">
           <section className="deploy-generic-entry">
@@ -468,22 +456,25 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
               chips={fleet.data?.gpus ?? []}
               selectedModel={selectedModel}
             />
-            <Form.Item noStyle shouldUpdate={(prev, next) => prev.replicas !== next.replicas}>
-              {({ getFieldValue }) => getFieldValue("replicas") > 1 ? (
-                <Form.Item name="routing_policy" label={<span className="inline-flex items-center gap-1">{t("routing.policy")}<RoutingPolicyHelp policies={routingPolicies.data?.items ?? []} /></span>} extra={t("routing.help")}>
-                  <Select loading={routingPolicies.loading} options={routingOptions} />
-                </Form.Item>
+            {Number(formValues.replicas) > 1 ? (
+                <DeployField
+                  name="routing_policy"
+                  label={<span className="inline-flex items-center gap-1">{t("routing.policy")}<RoutingPolicyHelp policies={routingPolicies.data?.items ?? []} /></span>}
+                  extra={t("routing.help")}
+                >
+                  {fieldProps => <OptionSelect {...fieldProps} options={routingOptions} aria-busy={routingPolicies.loading}
+                prefix={routingPolicies.loading && <ConsoleIcon.refresh aria-hidden className="size-4 motion-safe:animate-spin" />} />}
+                </DeployField>
               ) : null}
-            </Form.Item>
             <HealthCheckFields healthCheckable={evalResult?.health_checkable} />
-            <Form.Item name="priority_scheduling" label={<PrioritySchedulingLabel />}>
+            <DeployField name="priority_scheduling" label={<PrioritySchedulingLabel />}>
               <PrioritySchedulingSwitch
                 eligibility={evalResult?.priority_scheduling}
                 onApplyFix={(fixArgs) =>
                   form.setFieldsValue({ extra_args: withFixArgs(form.getFieldValue("extra_args"), fixArgs), priority_scheduling: undefined })
                 }
               />
-            </Form.Item>
+            </DeployField>
             <TokenizeField />
           </section>
           <div className="deploy-config-layout">
@@ -549,6 +540,7 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
           loading={evaluating}
         />
         <DeploySubmitBar
+          result={evalResult}
           selectedTemplate={selectedTemplate}
           submit={editMode.editing ? editMode.submit.open : submit}
           submitting={editMode.editing ? editMode.submit.reviewing : submitting}
@@ -556,10 +548,18 @@ function DeployForm({ opened }: { opened?: OpenedDeployment }) {
           edit={editMode.editing ? { changes: editMode.changes.length } : undefined}
         />
         {!editMode.editing && <DeploySubmissionError error={submitError} />}
-      </Form>
+      </DeploymentForm>
       </CompositeFlagParamsContext.Provider>
       </EngineDecidesContext.Provider>
       </DeployEditContext.Provider>
+      {riskReview && (
+        <DeployRiskReview
+          key={riskReview.key}
+          review={riskReview}
+          onClose={closeRiskReview}
+          onCreated={() => navigate("/deployments")}
+        />
+      )}
       {editMode.submit.review && (
         <DeployEditConfirmModal
           review={editMode.submit.review}

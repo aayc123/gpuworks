@@ -221,7 +221,7 @@ export function buildPayload(
   // The label control picks one value per key and the hardware control
   // "key=value" pairs; the server's node requirements take a list of
   // alternatives per key.
-  const requirements: Record<string, string[]> = systemConditionsToRequirements(v.system_conditions);
+  const requirements: Record<string, string[]> = systemConditionsToRequirements(v.system_conditions).requirements;
   const labels = v.node_labels as Record<string, string> | undefined;
   if (labels && typeof labels === "object")
     for (const [key, value] of Object.entries(labels)) requirements[key] = [value];
@@ -475,32 +475,7 @@ export function applyEvaluateFormValues(
   return deferred;
 }
 
-// deploymentQuery reads the URL scheme a deploy link carries: which template,
-// spec and model the link names, and whether it opens an existing deployment
-// to edit (edit=<id>, with focus=<field>[,<field>] naming the controls to
-// bring into view) or to clone and modify (from=<id>).
-export function deploymentQuery(search: string) {
-  const query = new URLSearchParams(search);
-  const positiveID = (key: string) => {
-    const value = Number(query.get(key));
-    return Number.isInteger(value) && value > 0 ? value : undefined;
-  };
-  const queryEditID = positiveID("edit");
-  return {
-    queryTemplateID: positiveID("template"),
-    querySpecName: query.get("spec") || undefined,
-    querySpecSource: query.get("spec_source") || undefined,
-    queryModelID: positiveID("model"),
-    queryEditID,
-    // An edit link wins over a clone link.
-    queryFromID: queryEditID ? undefined : positiveID("from"),
-    queryFocus: (query.get("focus") || "")
-      .split(",")
-      .map((field) => field.trim())
-      .filter(Boolean),
-  };
-}
-
+export { deploymentQuery } from "./deploymentQuery";
 export { draftToFormValues } from "./deployDraftValues";
 
 export function nodePartitionCapability(
