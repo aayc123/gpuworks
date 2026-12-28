@@ -135,6 +135,11 @@ func TestVLLMOmniSingleGPUDefaultTP(t *testing.T) {
 }
 
 func TestVLLMOmniGlobalSleep(t *testing.T) {
+	roles := func(leader, worker string) string {
+		return "case \"${GPUWORKS_HEADLESS}\" in\n" +
+			"  0) exec vllm serve /model " + leader + " ;;\n" +
+			"  1) exec vllm serve /model --headless " + worker + " ;;\nesac"
+	}
 	for _, tc := range []struct {
 		name, version string
 		args          []string
@@ -148,6 +153,15 @@ func TestVLLMOmniGlobalSleep(t *testing.T) {
 		{name: "explicit sleep flag", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, reject: true},
 		{name: "manual invocation", version: "0.34.0", manual: "exec vllm serve /model --omni --enable-sleep-mode --port 30000", reject: true},
 		{name: "manual argv", version: "0.34.0", manual: `["vllm","serve","/model","--omni","--enable-sleep-mode"]`, reject: true},
+		{name: "only worker enables global sleep", version: "0.34.0", manual: roles("--omni", "--omni --enable-sleep-mode"), reject: true},
+		{name: "sleepable with Omni leader", version: "0.34.0", manual: roles("--omni", ""), sleepable: true, reject: true},
+		{name: "sleep belongs to plain vLLM only", version: "0.34.0", manual: roles("--omni --enable-sleep-mode=false", "--enable-sleep-mode")},
+		{name: "sleep outside engine commands", version: "0.34.0", manual: `# exec vllm serve /model --omni --enable-sleep-mode
+echo --omni --enable-sleep-mode
+cat <<EOF
+exec vllm serve /model --omni --enable-sleep-mode
+EOF
+` + roles("--omni", "--omni")},
 		{name: "manual command owns flags", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, manual: "echo --omni; exec vllm serve /model --port 30000"},
 		{name: "sleep token is a flag value", version: "0.34.0", manual: "exec vllm serve /model --omni --allowed-local-media-path --enable-sleep-mode --port 30000"},
 		{name: "sleep disabled", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode=false"}},

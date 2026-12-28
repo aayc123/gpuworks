@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -76,6 +77,40 @@ func TestEditingDistributedDeploymentToOmniSleepIsRefused(t *testing.T) {
 	}
 }
 
+// The generated manual script starts a different engine command for each
+// rank class. Editing its branches must enforce the same restriction as
+// adding the sleep flag in engine mode.
+func TestEditOmniSleepInManualCommandDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body func(*autoRig, string, string) string
+	}{
+		{"multi-node", (*autoRig).pinnedMultiBody},
+		{"PD", (*autoRig).pinnedPDBody},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newAutoRig(t, 2)
+			installEditOmniImage(t, r)
+			body := editOmniBody(tc.body(r, "manual-omni", `,"extra_args":"--omni"`))
+			preview := r.evaluateBody(t, body)
+			script := preview.ManualCommandDraft
+			if !preview.OK || strings.Count(script, "--omni") != 2 {
+				t.Fatalf("expected two Omni branches, got errors %+v and script %q", preview.Errors, script)
+			}
+			dep := r.mustCreate(t, body)
+			draft := r.draft(t, dep.ID)
+			disabled := false
+			draft.Deployment.PriorityScheduling = &disabled
+			draft.Deployment.ContainerOverrides = map[string]any{
+				"command_mode":                 "manual",
+				"cmd_display":                  strings.ReplaceAll(script, "--omni", "--omni --enable-sleep-mode"),
+				"command_includes_preparation": false,
+			}
+			r.checkManualOmniSleepRefusal(t, dep.ID, draft)
+		})
+	}
+}
+
 // No node matches the PD deployment's original pool after the labels change.
 // The command must still be rejected even though a placement trial cannot
 // reach launch resolution.
@@ -94,21 +129,27 @@ func TestEditOmniManualSleepWithEmptyPool(t *testing.T) {
 		}
 	}
 	draft := r.draft(t, dep.ID)
-	before := r.storedDeployment(t, dep.ID)
 	draft.Deployment.ContainerOverrides = map[string]any{
 		"command_mode": "manual",
 		"cmd_display":  `exec vllm serve /model --omni --enable-sleep-mode --port ${GPUWORKS_API_PORT}`,
 	}
+	r.checkManualOmniSleepRefusal(t, dep.ID, draft)
+}
+
+func (r *autoRig) checkManualOmniSleepRefusal(t *testing.T, id uint, draft dto.DeploymentDraft) {
+	t.Helper()
+	before := r.storedDeployment(t, id)
 	request := dto.DeploymentEditRequest{Deployment: draft.Deployment, BaseRevision: draft.Revision, Apply: "none"}
-	path := fmt.Sprintf("/api/v1/deployments/%d", dep.ID)
+	path := fmt.Sprintf("/api/v1/deployments/%d", id)
 	for _, suffix := range []string{"?dry_run=1", ""} {
 		rec := r.do(r.session, http.MethodPut, path+suffix, jsonOf(t, request))
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"VLLM_OMNI_GLOBAL_SLEEP_UNSUPPORTED"`) {
-			t.Fatalf("edit%s = %d %s, want Omni global-sleep refusal", suffix, rec.Code, rec.Body.String())
+		code, _ := errorBody(t, rec.Body.String())
+		if rec.Code != http.StatusBadRequest || code != messages.ErrorVLLMOmniGlobalSleep {
+			t.Errorf("edit%s = %d %q, want Omni global-sleep refusal", suffix, rec.Code, code)
 		}
-	}
-	if after := r.storedDeployment(t, dep.ID); after.ContainerOverrides != before.ContainerOverrides {
-		t.Fatal("refused manual command persisted")
+		if after := r.storedDeployment(t, id); after.ContainerOverrides != before.ContainerOverrides {
+			t.Errorf("edit%s persisted the refused manual command", suffix)
+		}
 	}
 }
 
