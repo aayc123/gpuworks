@@ -487,6 +487,9 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if sleepErr := planning.SleepDeclarable(req.Sleepable, engine.Name(), req.TargetVendor); sleepErr != nil {
 		return bad(sleepErr)
 	}
+	if err := planning.CheckSleepRunner(req.Sleepable, engine.Name(), next.Image); err != nil {
+		return bad(err)
+	}
 	next.Sleepable = req.Sleepable
 	commandChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
 		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image
