@@ -46,8 +46,8 @@ specs:
   # start failure by design until the patch is re-pinned to the new sources.
   assets:
   - file: assets/voxtral-realtime-patch.tar.gz
-    sha256: 8fd3b1449554831fffd62eea8815e17bdcfecc81dabdb8f06302933a3117a165
-    size_bytes: 3650
+    sha256: dbb3255babfa9fbe3120e3f5ecd7c5585497307281503b4dcf2def38c934d781
+    size_bytes: 3663
     unpack_to: /opt/gpuworks/voxtral-realtime-patch
   pre_start_script: python3 /opt/gpuworks/voxtral-realtime-patch/voxtral_realtime_patch.py
   api:
