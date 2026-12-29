@@ -19,12 +19,21 @@ func TestQwen3ASR910BPatchRunsEager(t *testing.T) {
 		if model.ModelID != "qwen/qwen3-asr-1.7b" {
 			continue
 		}
+		var a3Args []string
+		for _, spec := range model.Specs {
+			if spec.Name == "bf16-vllm-ascend-a3-2b6b20ba" {
+				a3Args = spec.Args
+			}
+		}
+		if !slices.Equal(a3Args, []string{"--dtype", "bfloat16"}) {
+			t.Fatalf("unexpected A3 arguments: %v", a3Args)
+		}
 		for _, spec := range model.Specs {
 			if spec.Name == "bf16-vllm-ascend-2b6b20ba" {
 				if spec.Image != "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1" {
 					t.Fatalf("unexpected default 910B vLLM image: %s", spec.Image)
 				}
-				if !slices.Contains(spec.Args, "--enforce-eager") {
+				if !slices.Equal(spec.Args, append(slices.Clone(a3Args), "--enforce-eager")) {
 					t.Fatalf("patched 910B audio encoder requires --enforce-eager for transcription: %v", spec.Args)
 				}
 				// Failing prepare.py must abort pre_start_script instead of launching unpatched vLLM.
