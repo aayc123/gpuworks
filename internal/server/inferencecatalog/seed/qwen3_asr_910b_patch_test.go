@@ -4,7 +4,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -24,6 +26,18 @@ func TestQwen3ASR910BPatchRunsEager(t *testing.T) {
 				}
 				if !slices.Contains(spec.Args, "--enforce-eager") {
 					t.Fatalf("patched 910B audio encoder requires --enforce-eager for transcription: %v", spec.Args)
+				}
+				// Failing prepare.py must abort pre_start_script instead of launching unpatched vLLM.
+				binDir := t.TempDir()
+				fakePython := filepath.Join(binDir, "python3")
+				if err := os.WriteFile(fakePython, []byte("#!/bin/sh\nexit 17\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command("sh", "-c", spec.PreStartScript+"\necho UNPATCHED_LAUNCH")
+				cmd.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin"}
+				out, err := cmd.CombinedOutput()
+				if err == nil || strings.Contains(string(out), "UNPATCHED_LAUNCH") {
+					t.Fatalf("pre_start_script did not abort when prepare.py failed: err=%v out=%q", err, out)
 				}
 				return
 			}

@@ -92,10 +92,11 @@ specs:
   image: gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1
   assets:
   - file: assets/runtime-910b.tar.gz
-    sha256: 8d2b8390da41bcb7ad7fbacea18278cf1b8377370f6a71a3edc2af3e60a56745
-    size_bytes: 24838
+    sha256: 99533a82e81f1104c5a0781e16d58f4d8c23f7e31310507f75d039201e47c49c
+    size_bytes: 24856
     unpack_to: /opt/gpuworks/qwen3-asr
   pre_start_script: |
+    set -e
     asr_dir=$(python3 /opt/gpuworks/qwen3-asr/prepare.py)
     export PYTHONPATH="$asr_dir${PYTHONPATH:+:$PYTHONPATH}"
   weights:

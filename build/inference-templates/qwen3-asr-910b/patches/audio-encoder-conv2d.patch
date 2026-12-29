@@ -13,7 +13,7 @@
 +                self.padding_mode) != ((3, 3), (2, 2), (1, 1), (1, 1), 1, "zeros"):
 +            raise RuntimeError("ASR patch encountered an unexpected convolution configuration")
 +
-+        # 窗口按 (核行, 核列, 输入通道) 排列，权重采用完全相同的顺序。
++        # Order windows as (kernel_row, kernel_col, in_channels) to match the reshaped weight.
 +        weight = self.weight.permute(0, 2, 3, 1).contiguous().reshape(self.out_channels, -1)
 +        outputs = []
 +        for part in x.split(4, dim=0):
