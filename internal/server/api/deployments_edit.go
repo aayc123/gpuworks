@@ -427,7 +427,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if err := a.deployments().CheckContainerHostAccess(dep.TenantID, overrides, dep); err != nil {
 		return nil, nil, useCaseStatus(err), err
 	}
-	launch, err := a.deployments().MaterializeEditedLaunch(engine.Name(), req, dep, model, snapshot, node, base)
+	launch, catalogVersion, err := a.deployments().MaterializeEditedLaunch(engine.Name(), req, dep, model, snapshot, node, base)
 	if err != nil {
 		return bad(err)
 	}
@@ -487,14 +487,15 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	if sleepErr := planning.SleepDeclarable(req.Sleepable, engine.Name(), req.TargetVendor); sleepErr != nil {
 		return bad(sleepErr)
 	}
+	if err := planning.CheckSleepRunner(req.Sleepable, engine.Name(), next.Image); err != nil {
+		return bad(err)
+	}
 	next.Sleepable = req.Sleepable
-	launchInputsChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
-		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image || next.Sleepable != dep.Sleepable
-	if launchInputsChanged && (shape != deploymentShapeSingle || next.Sleepable) {
-		// Check the sleep incompatibility on every shape before host backing.
-		// Other fit refusals keep their existing shape-specific validation.
-		if fitErr := a.deployments().CheckStoredCanEverFit(ctx, &next, nextReqs); deployment.IsOmniGlobalSleepRefusal(fitErr) {
-			return bad(fitErr)
+	commandChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
+		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image
+	if commandChanged || next.Sleepable != dep.Sleepable {
+		if err := deployment.CheckEditOmniSleep(engine, catalogVersion, &next, launch, overrides, snapshot.Entrypoint); err != nil {
+			return bad(err)
 		}
 	}
 	// Sleep is judged on the host memory behind it, as a create is: refused,
@@ -532,9 +533,7 @@ func (a *apiHandlers) editedDeployment(ctx context.Context, dep *store.Deploymen
 	resources := deployment.RequestResourceLayer(req)
 	next.CPULimitMillis, next.MemoryLimitBytes = resources.CPUMillis, resources.MemoryBytes
 	next.RoutingPolicy = req.RoutingPolicy
-	launchChanged := next.QuickParams != dep.QuickParams || next.ExtraArgs != dep.ExtraArgs ||
-		next.ContainerOverrides != dep.ContainerOverrides || next.Image != dep.Image ||
-		next.CPULimitMillis != dep.CPULimitMillis || next.MemoryLimitBytes != dep.MemoryLimitBytes
+	launchChanged := commandChanged || next.CPULimitMillis != dep.CPULimitMillis || next.MemoryLimitBytes != dep.MemoryLimitBytes
 	next.TemplateDeviated = dep.TemplateDeviated || launchChanged
 	// A single-node deployment no node could ever run is refused, as on
 	// create; a multi-node or PD one names its nodes and is judged there.

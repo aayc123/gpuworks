@@ -301,7 +301,7 @@ func (r *evaluateState) finish() bool {
 	}
 	// Omni 0.34 and later rejects global sleep before launch. Prefer that
 	// actionable incompatibility to a host-memory refusal for the same switch.
-	if IsOmniGlobalSleepRefusal(preflightErr) {
+	if isOmniGlobalSleepRefusal(preflightErr) {
 		r.errs.add("sleepable", preflightErr)
 		r.writeFieldErrors()
 		return false

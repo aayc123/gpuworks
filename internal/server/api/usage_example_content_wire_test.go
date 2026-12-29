@@ -68,7 +68,8 @@ func wantTranslationExample(t *testing.T, name string, example wireExample) {
                 }
             ],
             "role": "user"`
-	if !strings.Contains(example.Python, payload) || !strings.Contains(example.Python, `"stream": True`) ||
+	if !strings.Contains(example.Python, "payload = json.loads(r'''\n") ||
+		!strings.Contains(example.Python, payload) || !strings.Contains(example.Python, `"stream": true`) ||
 		!strings.Contains(example.Python, `requests.post(base_url + "/v1/chat/completions", headers=headers, json=payload)`) {
 		t.Fatalf("%s python:\n%s", name, example.Python)
 	}

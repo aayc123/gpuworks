@@ -135,6 +135,11 @@ func TestVLLMOmniSingleGPUDefaultTP(t *testing.T) {
 }
 
 func TestVLLMOmniGlobalSleep(t *testing.T) {
+	roles := func(leader, worker string) string {
+		return "case \"${GPUWORKS_HEADLESS}\" in\n" +
+			"  0) exec vllm serve /model " + leader + " ;;\n" +
+			"  1) exec vllm serve /model --headless " + worker + " ;;\nesac"
+	}
 	for _, tc := range []struct {
 		name, version string
 		args          []string
@@ -147,6 +152,18 @@ func TestVLLMOmniGlobalSleep(t *testing.T) {
 		{name: "release below the floor", version: "0.33.9", args: []string{"--omni"}, sleepable: true},
 		{name: "explicit sleep flag", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, reject: true},
 		{name: "manual invocation", version: "0.34.0", manual: "exec vllm serve /model --omni --enable-sleep-mode --port 30000", reject: true},
+		{name: "manual argv", version: "0.34.0", manual: `["vllm","serve","/model","--omni","--enable-sleep-mode"]`, reject: true},
+		{name: "only worker enables global sleep", version: "0.34.0", manual: roles("--omni", "--omni --enable-sleep-mode"), reject: true},
+		{name: "sleepable with Omni leader", version: "0.34.0", manual: roles("--omni", ""), sleepable: true, reject: true},
+		{name: "sleep belongs to plain vLLM only", version: "0.34.0", manual: roles("--omni --enable-sleep-mode=false", "--enable-sleep-mode")},
+		{name: "sleep outside engine commands", version: "0.34.0", manual: `# exec vllm serve /model --omni --enable-sleep-mode
+echo --omni --enable-sleep-mode
+cat <<EOF
+exec vllm serve /model --omni --enable-sleep-mode
+EOF
+` + roles("--omni", "--omni")},
+		{name: "manual command owns flags", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode"}, manual: "echo --omni; exec vllm serve /model --port 30000"},
+		{name: "sleep token is a flag value", version: "0.34.0", manual: "exec vllm serve /model --omni --allowed-local-media-path --enable-sleep-mode --port 30000"},
 		{name: "sleep disabled", version: "0.34.0", args: []string{"--omni", "--enable-sleep-mode=false"}},
 		{name: "older Omni release", version: "0.30.0", args: []string{"--omni"}, sleepable: true},
 		{name: "ordinary vLLM", version: "0.34.0", sleepable: true},
@@ -159,14 +176,16 @@ func TestVLLMOmniGlobalSleep(t *testing.T) {
 			if tc.manual != "" {
 				input.ContainerOverrides = ContainerOverrides{CommandMode: "manual", CmdDisplay: tc.manual}
 			}
-			_, err := ResolveLaunch(input)
-			if tc.reject {
-				var product *messages.ProductError
-				if !errors.As(err, &product) || product.Code() != messages.ErrorVLLMOmniGlobalSleep {
-					t.Fatalf("want Omni sleep refusal, got %v", err)
+			_, resolvedErr := ResolveLaunch(input)
+			for phase, err := range map[string]error{"before placement": ValidateOmniSleep(input), "assembled": resolvedErr} {
+				if tc.reject {
+					var product *messages.ProductError
+					if !errors.As(err, &product) || product.Code() != messages.ErrorVLLMOmniGlobalSleep {
+						t.Fatalf("%s: want Omni sleep refusal, got %v", phase, err)
+					}
+				} else if err != nil {
+					t.Fatalf("%s: %v", phase, err)
 				}
-			} else if err != nil {
-				t.Fatal(err)
 			}
 		})
 	}

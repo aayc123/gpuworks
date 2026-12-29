@@ -84,6 +84,16 @@ func (t *TenantStore) UserPage(offset, limit int) ([]User, int64, error) {
 	return out, total, nil
 }
 
+// HasMultipleUsers reports whether the tenant holds more than one account.
+// It reads at most two ids over idx_users_tenant without scanning the table.
+func (t *TenantStore) HasMultipleUsers(ctx context.Context) (bool, error) {
+	var ids []uint
+	if err := t.users(t.reader().WithContext(ctx)).Select("id").Limit(2).Pluck("id", &ids).Error; err != nil {
+		return false, err
+	}
+	return len(ids) > 1, nil
+}
+
 // FindUserByIdentity answers the account linked to (source, subject) when it
 // may sign in: ErrNotFound when no account is linked, and, with no account,
 // ErrTenantDisabled when its tenant is disabled, ErrUserDisabled when the
@@ -180,11 +190,9 @@ func (t *TenantStore) LinkIdentity(a Audit, userID uint, source, subject string)
 
 // identityWriteError maps the unique (tenant, source, subject) index to
 // ErrIdentityTaken: two links of the same pair racing past the read above
-// meet it on insert. It reads SQLite's typed extended result code, like
-// syncGroupWriteError, and never the driver's English text.
+// meet it on insert.
 func identityWriteError(err error) error {
-	var coded interface{ Code() int }
-	if errors.As(err, &coded) && coded.Code() == 2067 { // SQLITE_CONSTRAINT_UNIQUE
+	if isUniqueConstraint(err) {
 		return ErrIdentityTaken
 	}
 	return err

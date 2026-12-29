@@ -8,15 +8,10 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/inferenceapi"
 )
 
-// TranslateGemma's chat template reads source_lang_code and target_lang_code
-// off the one content part of the user message. Left to detect the format,
-// vLLM takes that template for one that wants a text ("Detected the chat
-// template content format to be 'string'") and hands it the parts joined
-// into a string, so every request is answered 400, the declared example
-// included: measured with the 4B and the 27B weights on vLLM 0.30 and 0.34.
-// Each spec therefore starts the engine with --chat-template-content-format
-// openai, which passes the parts through as sent. The PPU 27B spec was the
-// one without it.
+// TranslateGemma expects one content part per user message. Explicit OpenAI
+// formatting keeps vLLM from joining the parts into a string. On PPU, vLLM
+// strips language codes from the parts, so the Jinja wrapper restores them
+// from chat_template_kwargs before rendering the checkpoint's template.
 func TestTranslateGemmaUsesOpenAIContentParts(t *testing.T) {
 	catalog, err := Catalog()
 	if err != nil {

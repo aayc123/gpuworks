@@ -45,13 +45,24 @@ class PatchTests(unittest.TestCase):
                 parent = parent / name
                 parent.mkdir(parents=True)
                 (parent / "__init__.py").touch()
-            lookup = ("import importlib.util; "
+            # Also verify that any pre-existing sitecustomize.py later on
+            # sys.path is chain-loaded instead of shadowed.
+            existing_site = root / "existing_site"
+            existing_site.mkdir()
+            (existing_site / "sitecustomize.py").write_text(
+                "import sys\nsys._gpuworks_chained_marker = 'chained-ok'\n",
+                encoding="utf-8",
+            )
+            lookup = ("import importlib.util, sys; "
                       "print(importlib.util.find_spec("
-                      "'vllm.model_executor.models.qwen3_omni_moe_thinker').origin)")
+                      "'vllm.model_executor.models.qwen3_omni_moe_thinker').origin); "
+                      "print(getattr(sys, '_gpuworks_chained_marker', 'missing'))")
             resolved = subprocess.check_output(
                 [sys.executable, "-B", "-c", lookup], text=True, cwd=root,
-                env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (staged, packages)))})
-            self.assertEqual(Path(resolved.strip()), staged / MODULE.name)
+                env={**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (staged, staged, existing_site, packages)))})
+            origin_line, marker_line = resolved.strip().splitlines()
+            self.assertEqual(Path(origin_line), staged / MODULE.name)
+            self.assertEqual(marker_line, "chained-ok")
             self.assertEqual((staged / MODULE.name).read_bytes(), payload.read_bytes())
             source.write_bytes(b"unexpected source")
             image = "gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1"

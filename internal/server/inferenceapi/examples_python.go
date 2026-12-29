@@ -23,6 +23,9 @@ func renderPython(example Example, model string, definition Definition, at examp
 	if bytes.Contains(request.Body, []byte(exampleWAVDataURL)) {
 		lines = append(lines, strings.TrimSuffix(placeholderWAVComment, "\n"))
 	}
+	if request.ContentType == "application/json" {
+		lines = append(lines, "import json")
+	}
 	if len(audioFiles) > 0 {
 		lines = append(lines, "import base64")
 	}
@@ -40,7 +43,10 @@ func renderPython(example Example, model string, definition Definition, at examp
 		if err := json.Indent(&pretty, request.Body, "", "    "); err != nil {
 			pretty.Write(request.Body)
 		}
-		lines = append(lines, "payload = "+pythonLiteral(pretty.Bytes()))
+		// Keep the JSON readable and preserve the declared order of object keys.
+		// Escape the raw Python string delimiter using equivalent JSON escapes.
+		payload := strings.ReplaceAll(pretty.String(), "'''", `\u0027\u0027\u0027`)
+		lines = append(lines, "payload = json.loads(r'''\n"+payload+"\n''')")
 		if len(audioFiles) > 0 {
 			lines = append(lines, "audio_files = "+string(audioFiles), exampleAudioEncoding, "", "import requests")
 		}
@@ -75,53 +81,6 @@ func renderPython(example Example, model string, definition Definition, at examp
 		"content.raise_for_status()", "open(\"result.mp4\", \"wb\").write(content.content)",
 	)
 	return strings.Join(lines, "\n")
-}
-
-// pythonLiteral rewrites a JSON document as the Python literal of the same
-// value. Objects, arrays, numbers and strings with their escapes read the same
-// in both, as this package encodes them; only true, false and null differ:
-// Python spells them True, False and None, and a snippet that keeps the JSON
-// spelling stops at NameError before it sends anything. The words are left
-// alone inside a string.
-func pythonLiteral(document []byte) string {
-	var out strings.Builder
-	out.Grow(len(document))
-	inString := false
-	for index := 0; index < len(document); index++ {
-		char := document[index]
-		if inString {
-			out.WriteByte(char)
-			switch char {
-			case '\\':
-				// What follows is escaped, a quote included: copy it unread.
-				if index+1 < len(document) {
-					index++
-					out.WriteByte(document[index])
-				}
-			case '"':
-				inString = false
-			}
-			continue
-		}
-		rest := document[index:]
-		switch {
-		case char == '"':
-			inString = true
-			out.WriteByte(char)
-		case bytes.HasPrefix(rest, []byte("true")):
-			out.WriteString("True")
-			index += len("true") - 1
-		case bytes.HasPrefix(rest, []byte("false")):
-			out.WriteString("False")
-			index += len("false") - 1
-		case bytes.HasPrefix(rest, []byte("null")):
-			out.WriteString("None")
-			index += len("null") - 1
-		default:
-			out.WriteByte(char)
-		}
-	}
-	return out.String()
 }
 
 // pythonMultipart renders the statements that send a multipart/form-data

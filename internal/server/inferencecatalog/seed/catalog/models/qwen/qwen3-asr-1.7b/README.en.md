@@ -1,6 +1,6 @@
 # Qwen3-ASR-1.7B
 
-Speech transcription via `POST /v1/audio/transcriptions` has been verified on Ascend 910B hardware using the built-in vLLM profile. The profile uses the `cann9.2-910b-vllm0.32.0rc1-r1` image, automatically applies the audio encoder Conv2D patch and enables `--enforce-eager`.
+Speech transcription via `POST /v1/audio/transcriptions` has been verified on Ascend 910B hardware using the built-in vLLM profile. The profile uses the `cann9.2-910b-vllm0.32.0rc1-r1` image, automatically applies the audio encoder Conv2D patch and enables `--enforce-eager`. Because `cann9.2-910b-vllm0.32.0rc1-r1` does not support dGPU (`capabilities.dgpu: false`), upgrading this profile drops dGPU support and requires whole-card deployment.
 
 ## GPUWorks benchmark results
 

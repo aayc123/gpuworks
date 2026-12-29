@@ -3,6 +3,7 @@ package seed
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,8 +111,27 @@ func (e *exampleEndpoint) requests(key string) []sentRequest {
 // runnableExample is one distinct usage example of the built-in catalog,
 // named after the first spec that shows it.
 type runnableExample struct {
-	name    string
-	example inferenceapi.Example
+	name       string
+	example    inferenceapi.Example
+	audioFiles map[string]string
+}
+
+func operationAudioFiles(operation inferenceapi.Operation) map[string]string {
+	var files map[string]string
+	for _, field := range operation.Inputs {
+		if field.Kind != "audio" || field.Encoding != "data_url" {
+			continue
+		}
+		filename, ok := strings.CutPrefix(operation.ExampleInput[field.Name], "@")
+		if !ok || filename == "" || !strings.HasSuffix(strings.ToLower(filename), ".wav") {
+			continue
+		}
+		if files == nil {
+			files = map[string]string{}
+		}
+		files[field.Name] = filename
+	}
+	return files
 }
 
 // builtinExamples are the distinct HTTP usage examples of the built-in specs,
@@ -153,7 +173,11 @@ func builtinExamples(t *testing.T) []runnableExample {
 					continue
 				}
 				seen[string(identity)] = true
-				examples = append(examples, runnableExample{name: model.ModelID + "/" + spec.Name + " " + operation.Type, example: example})
+				examples = append(examples, runnableExample{
+					name:       model.ModelID + "/" + spec.Name + " " + operation.Type,
+					example:    example,
+					audioFiles: operationAudioFiles(operation),
+				})
 			}
 		}
 	}
@@ -172,6 +196,13 @@ func wantFirstRequest(t *testing.T, item runnableExample) sentRequest {
 	if len(request.Body) > 0 {
 		if err := json.Unmarshal(request.Body, &want.JSON); err != nil {
 			t.Fatalf("%s: %v", item.name, err)
+		}
+		if len(item.audioFiles) > 0 {
+			if body, ok := want.JSON.(map[string]any); ok {
+				for field, filename := range item.audioFiles {
+					body[field] = "data:audio/wav;base64," + base64.StdEncoding.EncodeToString([]byte(uploadContent(filename)))
+				}
+			}
 		}
 	}
 	if request.Form != nil {
@@ -215,6 +246,36 @@ print(json.dumps(failed))
 func TestBuiltinPythonExamplesSendTheRequestTheyState(t *testing.T) {
 	python := pythonWith(t, "requests", "the Python usage examples were not run")
 	examples := builtinExamples(t)
+	runPythonExamples(t, python, examples, true)
+}
+
+// A JSON openai.audio.speech example that declares a local WAV reference file
+// must encode that file into a data URL before posting JSON.
+func TestAudioSpeechJSONPythonExampleEncodesWAVFixtures(t *testing.T) {
+	python := pythonWith(t, "requests", "the Python usage examples were not run")
+	op := inferenceapi.Operation{
+		Type:     inferenceapi.OperationAudioSpeech,
+		Endpoint: "/v1/audio/speech",
+		Mode:     "sync",
+		Inputs: []inferenceapi.InputField{
+			{Name: "voice", Kind: "select", Options: []string{"casual_female"}},
+			{Name: "ref_audio", Kind: "audio", Encoding: "data_url"},
+		},
+		ExampleInput: map[string]string{"voice": "casual_female", "ref_audio": "@reference.wav"},
+	}
+	example, err := inferenceapi.BuildExample(op, servedExampleModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runPythonExamples(t, python, []runnableExample{{
+		name:       "synthetic/speech-ref-audio openai.audio.speech",
+		example:    example,
+		audioFiles: operationAudioFiles(op),
+	}}, false)
+}
+
+func runPythonExamples(t *testing.T, python string, examples []runnableExample, requireBothTypes bool) {
+	t.Helper()
 	endpoint := &exampleEndpoint{sent: map[string][]sentRequest{}}
 	server := httptest.NewServer(endpoint)
 	defer server.Close()
@@ -238,9 +299,14 @@ func TestBuiltinPythonExamplesSendTheRequestTheyState(t *testing.T) {
 				}
 			}
 		}
+		for _, filename := range item.audioFiles {
+			if err := os.WriteFile(filepath.Join(snippetDir, filename), []byte(uploadContent(filename)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	// One of each kind at least, or the comparison below proves nothing.
-	if types["application/json"] == 0 || types["multipart/form-data"] == 0 {
+	if requireBothTypes && (types["application/json"] == 0 || types["multipart/form-data"] == 0) {
 		t.Fatalf("the built-in catalog shows no JSON or no multipart example: %v", types)
 	}
 	encoded, err := json.Marshal(snippets)
