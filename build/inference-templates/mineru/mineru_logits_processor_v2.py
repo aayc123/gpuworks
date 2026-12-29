@@ -23,15 +23,22 @@ class MinerUNoRepeatNGramLogitsProcessor(LogitsProcessor):
 
     def add_request(self, req_idx: int, sampling_params: SamplingParams) -> bool:
         extra_args = sampling_params.extra_args or {}
-        try:
-            size = int(extra_args.get("no_repeat_ngram_size", 0))
-        except (TypeError, ValueError, OverflowError):
+        raw = extra_args.get("no_repeat_ngram_size", 0)
+        if isinstance(raw, bool):
             size = 0
+        else:
+            try:
+                size = int(raw)
+            except (TypeError, ValueError, OverflowError):
+                size = 0
         self.ngram_sizes[req_idx] = max(0, size)
         return size > 0
 
     def apply(self, logits: torch.Tensor, ctx: LogitsContext) -> torch.Tensor:
         histories = self.req_states.all_token_ids.gpu
+        vocab_size = logits.shape[-1]
+        if vocab_size == 0:
+            return logits
         # Ordinary decoding has one logits row per batch position. The host
         # lengths are exact on this path, so no GPU readback is needed.
         for row, slot in enumerate(ctx.idx_mapping_np):
@@ -45,9 +52,14 @@ class MinerUNoRepeatNGramLogitsProcessor(LogitsProcessor):
             # Bound the temporary match matrix even for very large n-grams.
             for windows in output.unfold(0, size, 1).split(max(1, 1_048_576 // size)):
                 matches = (windows[:, :-1] == prefix).all(dim=1)
+                banned = windows[:, -1].long()
+                valid = (banned >= 0) & (banned < vocab_size)
+                # Keep scatter indices within [0, vocab_size - 1] without a
+                # host sync; out-of-range tokens get +inf (no-op under amin).
+                safe_indices = banned.clamp(0, vocab_size - 1)
                 updates = logits.new_full(matches.shape, float("inf"))
-                updates.masked_fill_(matches, -float("inf"))
+                updates.masked_fill_(matches & valid, -float("inf"))
                 logits[row].scatter_reduce_(
-                    0, windows[:, -1].long(), updates, reduce="amin", include_self=True
+                    0, safe_indices, updates, reduce="amin", include_self=True
                 )
         return logits
