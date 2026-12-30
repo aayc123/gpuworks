@@ -70,6 +70,13 @@ func (t *TenantStore) applyComputeContainerReport(r ccrow.Report) error {
 				return err
 			}
 		}
+		if out.row.Created && !row.Created && proto.IsComputeContainerImage(row.Image) {
+			// Deleting the image asks the nodes known to hold it. The node's own
+			// list of images comes later, and the image may be deleted by then.
+			if err := reconcileImagePresence(tx, row.NodeID, []proto.ImagePresence{{ImageRef: row.Image, Present: true}}); err != nil {
+				return err
+			}
+		}
 		if out.release {
 			if err := t.releaseComputeContainer(tx, row.ID); err != nil {
 				return err
@@ -121,7 +128,9 @@ func applyReportedState(row *ComputeContainer, r ccrow.Report, now time.Time) (r
 	case row.Desired == proto.ComputeContainerDesiredStopped:
 		return applyWhileStopping(row, r, now)
 	case slices.Contains(observedStates, r.State):
-		if r.State == proto.ComputeContainerRunning && row.State != r.State {
+		// Saving an image of a running container does not start it again.
+		saved := row.State == proto.ComputeContainerSnapshotting && row.StartedAt != nil && row.StoppedAt == nil
+		if r.State == proto.ComputeContainerRunning && row.State != r.State && !saved {
 			row.StartedAt, row.StoppedAt = &now, nil
 		}
 		row.State, row.Code, row.Message = r.State, r.Code, r.Message

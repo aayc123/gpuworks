@@ -1,17 +1,17 @@
 package computecontainer
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/server/api/dto"
+	"gpuworks.ai/gpuworks/internal/server/auth"
 	"gpuworks.ai/gpuworks/internal/server/computecontainer/ccrow"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 )
@@ -22,11 +22,11 @@ import (
 
 // Bounds of a request.
 const (
-	MaxPorts  = 20
 	maxArgs   = 64
 	maxEnv    = 128
 	maxMounts = 32
 	maxCards  = 64
+	maxLabel  = 64
 
 	maxArgBytes      = 4096
 	maxEnvValueBytes = 8192
@@ -41,6 +41,7 @@ const (
 	ReasonDuplicate = "duplicate"
 	ReasonRange     = "range"
 	ReasonConflict  = "conflict"
+	ReasonShrinks   = "shrinks"
 )
 
 var (
@@ -123,10 +124,16 @@ func environment(env map[string]string) ([]ccrow.Env, error) {
 	return out, nil
 }
 
+// isLabel reports whether s can name something for people only, in any
+// language: it never becomes part of an address, a path or a command.
+func isLabel(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
 // Port checks one declared port. Port 22 is the SSH gateway's: declaring it
 // would open the login to everyone.
 func Port(p dto.ComputeContainerPortRequest) (ccrow.Port, error) {
-	out := ccrow.Port{Port: p.Port, Name: p.Name, Protocol: p.Protocol, Visibility: p.Visibility}
+	out := ccrow.Port{Port: p.Port, Name: strings.TrimSpace(p.Name), Protocol: p.Protocol, Visibility: p.Visibility}
 	if out.Protocol == "" {
 		out.Protocol = ccrow.PortHTTP
 	}
@@ -141,21 +148,27 @@ func Port(p dto.ComputeContainerPortRequest) (ccrow.Port, error) {
 		return out, invalid("ports.port", ReasonRange)
 	case p.Port == 22:
 		return out, invalid("ports.port", ReasonReserved)
-	case !nameRE.MatchString(out.Name):
+	case utf8.RuneCountInString(out.Name) > maxLabel:
+		return out, invalid("ports.name", ReasonTooLong)
+	case !isLabel(out.Name):
 		return out, invalid("ports.name", ReasonFormat)
 	case out.Protocol != ccrow.PortHTTP && out.Protocol != ccrow.PortTCP:
 		return out, invalid("ports.protocol", ReasonFormat)
-	case out.Visibility != ccrow.VisibilityPublic && out.Visibility != ccrow.VisibilityPrivate:
+	case !slices.Contains([]string{ccrow.VisibilityPublic, ccrow.VisibilityPrivate, ccrow.VisibilityPassword}, out.Visibility):
 		return out, invalid("ports.visibility", ReasonFormat)
-	case out.Protocol == ccrow.PortTCP && out.Visibility == ccrow.VisibilityPrivate:
+	case out.Protocol == ccrow.PortTCP && out.Visibility != ccrow.VisibilityPublic:
 		// Nothing in a TCP connection says who opened it.
 		return out, invalid("ports.visibility", ReasonConflict)
+	case (out.Visibility == ccrow.VisibilityPassword) != (p.Password != ""):
+		return out, invalid("ports.password", ReasonConflict)
 	}
-	return out, nil
+	var err error
+	out.PasswordHash, err = passwordHash("ports.password", p.Password)
+	return out, err
 }
 
 func ports(list []dto.ComputeContainerPortRequest) ([]ccrow.Port, error) {
-	if len(list) > MaxPorts {
+	if len(list) > ccrow.MaxPorts {
 		return nil, invalid("ports", ReasonTooMany)
 	}
 	out := make([]ccrow.Port, 0, len(list))
@@ -230,26 +243,21 @@ func sshUser(name string) (string, error) {
 }
 
 const (
-	minWebPassword = 8
-	maxWebPassword = 128
+	minPassword = 8
+	maxPassword = 128
 )
 
-// webPassword is password as a container's web interface checks it
-// (proto.ComputeContainerAccess.WebPasswordHash), empty for none.
-func webPassword(password string) (string, error) {
+// passwordHash is what is kept of a password that opens a container's web
+// interface (proto.ComputeContainerAccess.WebPasswordHash) or a port, empty for
+// none. field names it in a refusal.
+func passwordHash(field, password string) (string, error) {
 	switch {
 	case password == "":
 		return "", nil
-	case len(password) < minWebPassword:
-		return "", invalid("web_password", ReasonRange)
-	case len(password) > maxWebPassword:
-		return "", invalid("web_password", ReasonTooLong)
+	case len(password) < minPassword:
+		return "", invalid(field, ReasonRange)
+	case len(password) > maxPassword:
+		return "", invalid(field, ReasonTooLong)
 	}
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	salt := hex.EncodeToString(raw)
-	sum := sha256.Sum256([]byte(password + salt))
-	return "sha256:" + salt + ":" + hex.EncodeToString(sum[:]), nil
+	return auth.HashPassword(password)
 }

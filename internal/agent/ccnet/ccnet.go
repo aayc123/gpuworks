@@ -4,13 +4,15 @@
 // cloud metadata address and the networks the site denies. Everything else
 // (the internet, the site's network, the platform's gateway) stays reachable.
 //
-// The agent owns two chains and one jump to each. It never edits another rule.
+// The agent owns three chains and one jump to each of the first two. It never
+// edits another rule.
 package ccnet
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"sort"
@@ -27,22 +29,33 @@ const (
 
 	forwardChain = "GPUWORKS-CC-FWD"
 	inputChain   = "GPUWORKS-CC-IN"
-	dockerUser   = "DOCKER-USER"
+	// ownChain is where forwardChain sends containers that reach something else
+	// than the others.
+	ownChain   = "GPUWORKS-CC-OWN"
+	dockerUser = "DOCKER-USER"
 )
 
 // metadata is where clouds answer a machine about itself, its credentials
 // included: a link-local address (169.254.169.254 and its like) on most,
 // 100.100.100.200 on Alibaba Cloud.
-var metadata = []string{"169.254.0.0/16", "100.100.100.200/32"}
+var metadata = []netip.Prefix{netip.MustParsePrefix("169.254.0.0/16"), netip.MustParsePrefix("100.100.100.200/32")}
 
 // Runner runs a command on the node with stdin and returns its combined
 // output.
 type Runner func(ctx context.Context, stdin, name string, args ...string) (string, error)
 
+// Reach is what containers may not reach: Deny, but for what of it is in Allow.
+type Reach struct{ Allow, Deny []netip.Prefix }
+
 // Policy is what the containers may not reach, and what of the node they may.
 type Policy struct {
-	// Deny are networks the site denies.
-	Deny []netip.Prefix
+	Reach
+	// Own are the containers, by address, that have a reach of their own
+	// instead.
+	Own map[netip.Addr]Reach
+	// Resolvers are the node's DNS servers, which containers ask in its
+	// stead: names resolve whatever Deny covers.
+	Resolvers []netip.Addr
 	// NodePorts are TCP ports of the node itself they may reach: the
 	// platform's, when its server runs on this node.
 	NodePorts []int
@@ -132,7 +145,7 @@ func loadChains(ctx context.Context, run Runner, tool, rules string) error {
 			return fmt.Errorf("%w: %w: %s", ErrNoFilter, err, strings.TrimSpace(out))
 		}
 		wrong = ""
-		for _, chain := range []string{forwardChain, inputChain} {
+		for _, chain := range declared(rules) {
 			out, err := run(ctx, "", tool, "-w", "5", "-S", chain)
 			if err != nil {
 				return fmt.Errorf("list %s: %w: %s", chain, err, strings.TrimSpace(out))
@@ -148,6 +161,17 @@ func loadChains(ctx context.Context, run Runner, tool, rules string) error {
 	return errors.New(wrong)
 }
 
+// declared are the chains the restore input rules replaces.
+func declared(rules string) []string {
+	var out []string
+	for _, line := range strings.Split(rules, "\n") {
+		if name, ok := strings.CutPrefix(line, ":"); ok {
+			out = append(out, strings.Fields(name)[0])
+		}
+	}
+	return out
+}
+
 // targets are what the rules of chain do, in order. The tools print the rest
 // of a rule in a form of their own.
 func targets(rules, chain string) []string {
@@ -158,7 +182,7 @@ func targets(rules, chain string) []string {
 			continue
 		}
 		target := ""
-		if i := slices.Index(fields, "-j"); i >= 0 && i+1 < len(fields) {
+		if i := slices.IndexFunc(fields, func(f string) bool { return f == "-j" || f == "-g" }); i >= 0 && i+1 < len(fields) {
 			target = fields[i+1]
 		}
 		out = append(out, target)
@@ -243,27 +267,41 @@ func replaceJumps(ctx context.Context, run Runner, tool, parent, chain string, c
 	return failed, nil
 }
 
-// render is the iptables-restore input of the two chains. Declaring a chain
+// render is the iptables-restore input of the chains. Declaring a chain
 // empties it, in the same commit that fills it.
 func render(p Policy) string {
 	var b strings.Builder
-	b.WriteString("*filter\n:" + forwardChain + " - [0:0]\n:" + inputChain + " - [0:0]\n")
-	reject := " -j REJECT --reject-with icmp-admin-prohibited\n"
-	// The forward chain only refuses, so the order of its rules does not
-	// matter; what none refuses goes on to the parent chain's next rule.
-	// Never one container to another, whatever the network's own setting.
-	b.WriteString("-A " + forwardChain + " -o " + Bridge + reject)
-	for _, cidr := range metadata {
-		b.WriteString("-A " + forwardChain + " -d " + cidr + reject)
+	b.WriteString("*filter\n")
+	for _, chain := range []string{forwardChain, ownChain, inputChain} {
+		b.WriteString(":" + chain + " - [0:0]\n")
 	}
-	deny := map[string]bool{}
-	for _, prefix := range p.Deny {
-		if prefix.IsValid() && prefix.Addr().Is4() {
-			deny[prefix.Masked().String()] = true
+	const reject = " -j REJECT --reject-with icmp-admin-prohibited\n"
+	// These two chains only refuse, so the order of their rules lets nothing
+	// through that it should not; what none refuses goes on to the parent
+	// chain's next rule. What is allowed is therefore cut out of what is
+	// denied.
+	refuseAll := func(chain string) {
+		// Never one container to another, whatever the network's own setting.
+		b.WriteString("-A " + chain + " -o " + Bridge + reject)
+		for _, resolver := range p.Resolvers {
+			for _, proto := range []string{"udp", "tcp"} {
+				b.WriteString("-A " + chain + " -d " + resolver.String() + "/32 -p " + proto + " ! --dport 53" + reject)
+			}
 		}
 	}
-	for _, cidr := range sorted(deny) {
-		b.WriteString("-A " + forwardChain + " -d " + cidr + reject)
+	refuseAll(forwardChain)
+	own := slices.SortedFunc(maps.Keys(p.Own), netip.Addr.Compare)
+	for _, addr := range own {
+		b.WriteString("-A " + forwardChain + " -s " + addr.String() + "/32 -g " + ownChain + "\n") // and not back
+	}
+	for _, prefix := range denied(p.Reach, p.Resolvers) {
+		b.WriteString("-A " + forwardChain + " -d " + prefix.String() + reject)
+	}
+	refuseAll(ownChain)
+	for _, addr := range own {
+		for _, prefix := range denied(p.Own[addr], p.Resolvers) {
+			b.WriteString("-A " + ownChain + " -s " + addr.String() + "/32 -d " + prefix.String() + reject)
+		}
 	}
 
 	b.WriteString("-A " + inputChain + " -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n")
@@ -290,13 +328,4 @@ func render6() string {
 		"-A " + forwardChain + " -j DROP\n" +
 		"-A " + inputChain + " -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT\n" +
 		"-A " + inputChain + " -j DROP\nCOMMIT\n"
-}
-
-func sorted(set map[string]bool) []string {
-	out := make([]string, 0, len(set))
-	for v := range set {
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
 }

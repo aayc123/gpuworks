@@ -13,12 +13,16 @@ const (
 	ErrorComputeContainerNameTaken = "COMPUTE_CONTAINER_NAME_TAKEN"
 	// ErrorComputeContainerState: its state does not allow the action (params state).
 	ErrorComputeContainerState = "COMPUTE_CONTAINER_STATE_CONFLICT"
-	// ErrorComputeContainerQuota: params kind (gpus, compute containers), used,
+	// ErrorComputeContainerQuota: params kind (gpus, compute_containers, volumes,
+	// saved_images), used,
 	// want, limit.
 	ErrorComputeContainerQuota = "COMPUTE_CONTAINER_QUOTA_EXCEEDED"
 	// ErrorComputeContainerNoCards: no node has the cards now (params count, model,
 	// ahead). The answer carries start_options.
 	ErrorComputeContainerNoCards = "COMPUTE_CONTAINER_NO_FREE_CARDS"
+	// ErrorComputeContainerNoMemory: as ErrorComputeContainerNoCards, where a node has
+	// the cards but not the memory now.
+	ErrorComputeContainerNoMemory = "COMPUTE_CONTAINER_NO_FREE_MEMORY"
 	// ErrorComputeContainerNoNode: no node can ever take it as asked (params
 	// reason: a compute container.Node* word, the commonest one).
 	ErrorComputeContainerNoNode = "COMPUTE_CONTAINER_NO_NODE"
@@ -27,6 +31,10 @@ const (
 	// ErrorComputeContainerVolumeInUse: another compute container mounts it
 	// (params name).
 	ErrorComputeContainerVolumeInUse = "COMPUTE_CONTAINER_VOLUME_IN_USE"
+	// ErrorComputeContainerStorageFull: the storage (params storage) is down to
+	// the free space the site keeps in reserve, so no data volume is added to it
+	// or grown on it.
+	ErrorComputeContainerStorageFull = "COMPUTE_CONTAINER_STORAGE_FULL"
 	// ErrorComputeContainerPublicPortsOff: the site allows no public ports.
 	ErrorComputeContainerPublicPortsOff = "COMPUTE_CONTAINER_PUBLIC_PORTS_OFF"
 	// ErrorComputeContainerEntryOff: the site offers no way to reach a container's
@@ -44,6 +52,15 @@ const (
 	// ErrorComputeContainerPolicyInvalid: the site's policy holds a value out of its
 	// bounds (params detail).
 	ErrorComputeContainerPolicyInvalid = "COMPUTE_CONTAINER_POLICY_INVALID"
+	// ErrorComputeContainerImageRepositoryOff: the site names no registry to
+	// push saved images to.
+	ErrorComputeContainerImageRepositoryOff = "COMPUTE_CONTAINER_IMAGE_REPOSITORY_OFF"
+	// ErrorComputeContainerImagePushState: the saved image is being pushed or
+	// deleted, was pushed already, or is on no node.
+	ErrorComputeContainerImagePushState = "COMPUTE_CONTAINER_IMAGE_PUSH_CONFLICT"
+	// ErrorComputeContainerImageUnread: no node could read what the image runs
+	// by itself (params detail). It can still be used.
+	ErrorComputeContainerImageUnread = "COMPUTE_CONTAINER_IMAGE_UNREAD"
 	// ErrorSSHKeyInvalid: params reason (format, options, weak, type).
 	ErrorSSHKeyInvalid = "SSH_KEY_INVALID"
 	// ErrorSSHKeyTaken: the account has this key already.

@@ -61,12 +61,12 @@ type AuditedTenantComputeContainers struct {
 // its rows and, when newVolume is given, its data volume (else it mounts
 // w.VolumeID), and claims its cards, or queues it, in one transaction. It reads
 // what the request says from w: name, template, image, entrypoint, command,
-// env, mounts, ports, SSH user, web password hash, and the ID when the caller
+// env, mounts, ports, keys (by their ID), SSH user, web password hash, and the ID when the caller
 // chose one.
 //
 // Errors: ccrow.ErrNotFound (no such account), ErrNameTaken, ErrVolumeMissing,
-// ErrVolumeInUse, ErrQueueFull, *ccrow.QuotaError, *ccrow.BusyError, and
-// ErrTenantDisabled.
+// ErrVolumeInUse, ErrQueueFull, sshkeys.ErrMissing, *ccrow.QuotaError,
+// *ccrow.BusyError, and ErrTenantDisabled.
 func (a *AuditedTenantComputeContainers) CreateComputeContainer(w ccrow.ComputeContainer, newVolume *ccrow.Volume, claim ccrow.Claim) (ccrow.ComputeContainer, error) {
 	return a.t.createComputeContainer(&a.by, w, newVolume, claim)
 }
@@ -76,6 +76,21 @@ func (a *AuditedTenantComputeContainers) CreateComputeContainer(w ccrow.ComputeC
 // ccrow.ErrState, ErrQueueFull, *QuotaError, *BusyError, and ErrTenantDisabled.
 func (a *AuditedTenantComputeContainers) StartComputeContainer(id string, claim ccrow.Claim) (ccrow.ComputeContainer, error) {
 	return a.t.startComputeContainer(&a.by, id, claim)
+}
+
+// MoveComputeContainer makes a compute container like id, which is stopped, on
+// the node m.Want names and has the files of id copied to it; the platform then
+// starts it (ArriveComputeContainer). Errors: ccrow.ErrState, ErrNameTaken,
+// *QuotaError, and ErrTenantDisabled.
+func (a *AuditedTenantComputeContainers) MoveComputeContainer(id string, m ccrow.Move) (ccrow.ComputeContainer, error) {
+	return a.t.moveComputeContainer(&a.by, id, m)
+}
+
+// RetryComputeContainerMove has a compute container whose move failed take the
+// files again, saving the system disk again when it was not or may have changed
+// (most as RequestComputeContainerSnapshot). Errors: ccrow.ErrState, *QuotaError.
+func (a *AuditedTenantComputeContainers) RetryComputeContainerMove(id string, most int) (ccrow.ComputeContainer, error) {
+	return a.t.retryComputeContainerMove(&a.by, id, most)
 }
 
 // RestartComputeContainer starts the container of a compute container that is
@@ -99,9 +114,23 @@ func (a *AuditedTenantComputeContainers) DeleteComputeContainer(id string) (bool
 
 // RequestComputeContainerSnapshot asks for the container of a running or stopped
 // compute container to be saved as the image name. ccrow.ErrState when it has none or
-// one is being saved.
-func (a *AuditedTenantComputeContainers) RequestComputeContainerSnapshot(id, name string) (ccrow.ComputeContainer, error) {
-	return a.t.requestComputeContainerSnapshot(&a.by, id, name)
+// one is being saved, *ccrow.QuotaError when its owner would keep more than
+// most saved images (0: no limit).
+func (a *AuditedTenantComputeContainers) RequestComputeContainerSnapshot(id, name string, most int) (ccrow.ComputeContainer, error) {
+	return a.t.requestComputeContainerSnapshot(&a.by, id, name, most)
+}
+
+// DeleteSavedImage marks a saved image as being deleted, which its node then
+// carries out; one already marked is left as it is. Errors: ccrow.ErrNotFound,
+// *InUseError.
+func (a *AuditedTenantComputeContainers) DeleteSavedImage(id uint) error {
+	return a.t.deleteSavedImage(&a.by, id)
+}
+
+// PushSavedImage asks for a saved image to be pushed to repository. Errors:
+// ccrow.ErrNotFound, ccrow.ErrState (ccrow.SavedImage.PushTarget).
+func (a *AuditedTenantComputeContainers) PushSavedImage(id uint, repository string) error {
+	return a.t.pushSavedImage(&a.by, id, repository)
 }
 
 // KeepComputeContainerUntil puts the idle stop of a compute container off until
@@ -121,9 +150,22 @@ func (a *AuditedTenantComputeContainers) RemoveComputeContainerPort(id string, p
 	return a.t.removeComputeContainerPort(&a.by, id, port)
 }
 
-// SetComputeContainerPortVisibility makes a declared port public or private.
-func (a *AuditedTenantComputeContainers) SetComputeContainerPortVisibility(id string, port int, visibility string) (ccrow.ComputeContainer, error) {
-	return a.t.setComputeContainerPortVisibility(&a.by, id, port, visibility)
+// SetComputeContainerPortVisibility changes who may open a declared port;
+// passwordHash is as ccrow.Port.
+func (a *AuditedTenantComputeContainers) SetComputeContainerPortVisibility(id string, port int, visibility, passwordHash string) (ccrow.ComputeContainer, error) {
+	return a.t.setComputeContainerPortVisibility(&a.by, id, port, visibility, passwordHash)
+}
+
+// SetComputeContainerReach makes r what compute container id reaches.
+func (a *AuditedTenantComputeContainers) SetComputeContainerReach(id string, r ccrow.Reach) (ccrow.ComputeContainer, error) {
+	return a.t.setComputeContainerReach(&a.by, id, r)
+}
+
+// SetComputeContainerSSHKeys makes ids those of account userID's keys that log
+// in to the compute container; other accounts' keys stay. One the account has
+// not is sshkeys.ErrMissing.
+func (a *AuditedTenantComputeContainers) SetComputeContainerSSHKeys(id string, userID uint, ids []uint) (ccrow.ComputeContainer, error) {
+	return a.t.setComputeContainerSSHKeys(&a.by, id, userID, ids)
 }
 
 // SetComputeContainerQuota overrides the quota of account userID; nil goes back to
@@ -133,13 +175,16 @@ func (a *AuditedTenantComputeContainers) SetComputeContainerQuota(userID uint, q
 }
 
 // CreateComputeContainerVolume stores a volume of account v.UserID. Errors:
-// ccrow.ErrNotFound (no such account or storage), ErrNameTaken.
-func (a *AuditedTenantComputeContainers) CreateComputeContainerVolume(v ccrow.Volume) (ccrow.Volume, error) {
-	return a.t.createComputeContainerVolume(&a.by, v)
+// ccrow.ErrNotFound (no such account or storage), ErrNameTaken,
+// *ccrow.QuotaError when the account would keep more than most volumes (0: no
+// limit).
+func (a *AuditedTenantComputeContainers) CreateComputeContainerVolume(v ccrow.Volume, most int) (ccrow.Volume, error) {
+	return a.t.createComputeContainerVolume(&a.by, v, most)
 }
 
 // ResizeComputeContainerVolume sets a volume's size limit (0: none). The
-// compute container that mounts it gets a new body.
+// compute container that mounts it gets a new body. ccrow.ErrVolumeShrinks for
+// a disk that would become smaller.
 func (a *AuditedTenantComputeContainers) ResizeComputeContainerVolume(id string, limitBytes int64) error {
 	return a.t.resizeComputeContainerVolume(&a.by, id, limitBytes)
 }

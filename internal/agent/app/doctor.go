@@ -19,6 +19,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/accelerator"
 	"gpuworks.ai/gpuworks/internal/agent/conn"
 	"gpuworks.ai/gpuworks/internal/agent/gpu"
+	"gpuworks.ai/gpuworks/internal/agent/lxcfs"
 	"gpuworks.ai/gpuworks/internal/agent/runtime"
 	dockerruntime "gpuworks.ai/gpuworks/internal/agent/runtime/docker"
 	nerdctlruntime "gpuworks.ai/gpuworks/internal/agent/runtime/nerdctl"
@@ -114,6 +115,10 @@ func buildDoctorReportWith(ctx context.Context, p gpu.Prober, disks []proto.Path
 	if r.Accelerators != nil && !gpu.IsSynthetic(p) {
 		doctorPeerMemory(&r, p.Vendor())
 		doctorUCXNetlinkHang(ctx, &r)
+	}
+	if !doctorOnMac && !gpu.IsSynthetic(p) {
+		doctorDockerSubnets(ctx, &r)
+		doctorLXCFS(&r, lxcfs.HidesCPU)
 	}
 	if doctorOnMac {
 		doctorMacChecks(ctx, &r, gpus)
