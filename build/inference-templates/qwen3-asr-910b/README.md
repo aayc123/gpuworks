@@ -73,8 +73,12 @@ ASR_TEST_DEVICE=npu python3 -B internal/server/inferencecatalog/seed/testdata/qw
 
 ## Hardware verification
 
-Verified on 2026-12-22 with one Ascend 910B4 and
-`gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1`.
+On 2026-12-30, the built-in profile at `232ae7d7c` was verified on one Ascend
+910B4 using `gpuworks/gpuworks-runner:cann9.2-910b-vllm0.32.0rc1-r1`.
+Both English WAV files were transcribed twice. All four responses matched the
+reference transcripts, and all three patched layers logged `device=npu:0`.
+Latency, throughput and dGPU memory limits were outside the scope of this check.
+
 Keep `--enforce-eager` enabled on this profile. Transcription failed in earlier
 testing when the flag was removed.
 
