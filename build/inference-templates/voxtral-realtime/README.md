@@ -57,11 +57,40 @@ CGO_ENABLED=0 go test -count=1 -v -run '^TestVoxtralRealtime' ./internal/server/
 
 ## Hardware verification
 
+### H20-3e, 2026-12-30
+
+At `26b03a444`, we ran the template's pre-start script and vLLM directly
+in Docker on one NVIDIA H20-3e (driver 580.126.09, Docker 19.03.13).
+The default `cuda13.0-vllm0.30.0-r4` image used the linux/amd64 manifest
+`sha256:1afe9ad55b3683524424e8faf56abcbe74d86ad6f4b2904fca6b8a0317100754`
+and ModelScope weights at `141644289778c0004454ce25764e5e9827f6d5d5`.
+
+| Container start | Patched files | Time to HTTP 200 on `/health` | Completed transcriptions |
+| --- | --- | --- | --- |
+| First | Wrote both | 413.2 s | 3/3 |
+| Restart of the same container | Skipped both | 321.7 s | 3/3 |
+
+Each round used the same 10.265 s speech sample (16 kHz mono PCM16,
+no added trailing silence) over `/v1/realtime`. We streamed the audio,
+sent it with only a final commit, and repeated the stream after closing
+a separate connection mid-utterance. In both rounds the active request
+count fell from one to zero after disconnect. All six completed requests
+returned 26 non-empty deltas. Their concatenation matched the done text
+and retained the final words “do for your country.” Peak sampled GPU
+memory was 118,293 MiB.
+
+The `cuda13.0-vllm0.34.0-r1` image also passed patch application and
+repeat execution without a GPU. This check covers source compatibility
+only. The H20 run above did not exercise the GPUWorks gateway.
+
+### Earlier measurements
+
 - **vLLM 0.30.0 (`cuda13.0-vllm0.30.0-r4`)**: verified on 2026-12-07 on GeForce
   RTX 3090 × 1 with realtime WebSocket transcription benchmarks (16 kHz mono
   PCM16, 9.270 s audio, concurrency 1 and 4).
 
-This measurement predates the updated patch. Support for alternate vLLM
-sources is tested offline. The two unmodified [v0.34.0 source files](https://github.com/vllm-project/vllm/tree/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm)
+The RTX 3090 measurement predates the updated patch.
+
+The two unmodified [v0.34.0 source files](https://github.com/vllm-project/vllm/tree/62d4bc3c7e33b1b6c906e233e6af2d3506c482ca/vllm)
 retain their SPDX notices and are covered by the fixture directory's
 `LICENSE.txt`. The template still defaults to vLLM 0.30.0.
