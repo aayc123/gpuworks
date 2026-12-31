@@ -92,9 +92,13 @@ func voxtralPython(t *testing.T) string {
 
 // runHarness executes one harness mode against one source file and returns the
 // per-scenario outcome: name -> defect id ("" when the scenario passed).
-func runHarness(t *testing.T, python, mode, source string) map[string]string {
+func runHarness(t *testing.T, python, version, mode, source string) map[string]string {
 	t.Helper()
-	output, err := exec.Command(python, "-B", voxtralHarness, mode, source).CombinedOutput()
+	args := []string{"-B", voxtralHarness, mode, source}
+	if mode == "connection" && version == "v0.34.0" {
+		args = append(args, "--require-engine-abort")
+	}
+	output, err := exec.Command(python, args...).CombinedOutput()
 	outcomes := map[string]string{}
 	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 		fields := strings.Fields(line)
@@ -128,7 +132,7 @@ func runVoxtralHarnessSuite(t *testing.T, python, version, modelSource, connecti
 		{"stream", modelSource},
 		{"connection", connectionSource},
 	} {
-		for name, defect := range runHarness(t, python, group.mode, group.source) {
+		for name, defect := range runHarness(t, python, version, group.mode, group.source) {
 			merged[name] = defect
 		}
 	}

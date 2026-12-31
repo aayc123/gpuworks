@@ -138,9 +138,11 @@ class _FakeOutput:
 
 class _FakeEngineClient:
     def __init__(self):
+        self.generated = []
         self.aborted = []
 
     async def generate(self, prompt, sampling_params, request_id):
+        self.generated.append(request_id)
         index = 0
         async for _ in prompt:
             if request_id in self.aborted:
@@ -261,11 +263,19 @@ def new_connection(path, inbound):
     return connection, websocket
 
 
-def require_generation_awaited(connection, detail):
+def require_generation_cleanup(connection, detail):
     if connection.generation_task is None:
         raise Defect("cleanup-does-not-await-generation", "generation never started after commit")
     if not connection.generation_done_at_cleanup:
         raise Defect("cleanup-does-not-await-generation", detail)
+    if REQUIRE_ENGINE_ABORT:
+        engine = connection.serving.engine_client
+        if len(engine.generated) != 1 or engine.aborted != engine.generated:
+            raise Defect(
+                "incorrect-engine-abort",
+                f"expected one abort for the active request, got {engine.aborted} "
+                f"for {engine.generated}",
+            )
 
 
 async def run_connection(path, inbound, wait_for):
@@ -347,7 +357,7 @@ async def scenario_connection_peer_disconnect_mid_generation(path):
     )
     # The peer disconnected while generation was waiting for more audio: the
     # teardown must not return before the generation task has finished.
-    require_generation_awaited(
+    require_generation_cleanup(
         connection, "cleanup returned while the generation task was still running"
     )
 
@@ -366,7 +376,7 @@ async def scenario_connection_cancel_connection_mid_generation(path):
         raise Defect("cancel-ignored", "handle_connection ignored cancellation")
     except asyncio.CancelledError:
         pass
-    require_generation_awaited(
+    require_generation_cleanup(
         connection, "cancelled connection left the generation task detached"
     )
 
@@ -401,15 +411,19 @@ def run_scenarios(groups):
 
 
 CURRENT_SOURCE = ""
+REQUIRE_ENGINE_ABORT = False
 
 
 def main():
-    global CURRENT_SOURCE
+    global CURRENT_SOURCE, REQUIRE_ENGINE_ABORT
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["buffer", "connection", "stream", "all", "patch"])
     parser.add_argument("path", help="fixture source file, or patch script for mode=patch")
     parser.add_argument("root", nargs="?", help="source tree to patch (mode=patch)")
+    parser.add_argument("--require-engine-abort", action="store_true",
+                        help="verify v0.34.0 aborts the active engine request on teardown")
     args = parser.parse_args()
+    REQUIRE_ENGINE_ABORT = args.require_engine_abort
 
     if args.mode == "patch":
         spec = importlib.util.spec_from_file_location("voxtral_realtime_patch", args.path)
