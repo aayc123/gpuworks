@@ -57,31 +57,46 @@ CGO_ENABLED=0 go test -count=1 -v -run '^TestVoxtralRealtime' ./internal/server/
 
 ## Hardware verification
 
-### H20-3e, 2026-12-30
+### H20-3e, 2026-12-30 and 2026-12-31
 
-At `26b03a444`, we ran the template's pre-start script and vLLM directly
-in Docker on one NVIDIA H20-3e (driver 580.126.09, Docker 19.03.13).
-The default `cuda13.0-vllm0.30.0-r4` image used the linux/amd64 manifest
-`sha256:1afe9ad55b3683524424e8faf56abcbe74d86ad6f4b2904fca6b8a0317100754`
-and ModelScope weights at `141644289778c0004454ce25764e5e9827f6d5d5`.
+We tested the NVIDIA spec and pre-start asset from `26b03a444` on one
+NVIDIA H20-3e per run, with driver 580.126.09, Docker 19.03.13 and
+ModelScope revision `141644289778c0004454ce25764e5e9827f6d5d5`.
 
-| Container start | Patched files | Time to HTTP 200 on `/health` | Completed transcriptions |
+| gpuworks/gpuworks-runner tag | linux/amd64 manifest digest |
+| --- | --- |
+| `cuda13.0-vllm0.30.0-r4` (default) | `sha256:1afe9ad55b3683524424e8faf56abcbe74d86ad6f4b2904fca6b8a0317100754` |
+| `cuda13.0-vllm0.34.0-r1` (manual selection) | `sha256:3373f128fe0c52ef43e2056942636cd6ba40756d873d8fbff1205cc5403fa857` |
+
+**GPUWorks gateway, December 31.** We deployed each image through GPUWorks
+and used its `/v1/realtime` WebSocket endpoint. Each run covered streaming,
+sending only a final commit, and reconnecting after a mid-utterance disconnect.
+
+| vLLM | Deployment to ready | Completed transcriptions | Peak sampled GPU memory |
 | --- | --- | --- | --- |
-| First | Wrote both | 413.2 s | 3/3 |
-| Restart of the same container | Skipped both | 321.7 s | 3/3 |
+| 0.30.0-r4 | 1,037.38 s | 3/3 | 118,293 MiB |
+| 0.34.0-r1 | 933.39 s | 3/3 | 127,197 MiB |
 
-Each round used the same 10.265 s speech sample (16 kHz mono PCM16,
-no added trailing silence) over `/v1/realtime`. We streamed the audio,
-sent it with only a final commit, and repeated the stream after closing
-a separate connection mid-utterance. In both rounds the active request
-count fell from one to zero after disconnect. All six completed requests
-returned 26 non-empty deltas. Their concatenation matched the done text
-and retained the final words “do for your country.” Peak sampled GPU
-memory was 118,293 MiB.
+**Direct engine checks.** We ran the template's pre-start script on each
+start and repeated the three transcription checks after restarting the
+same container. Times below measure each start until `/health` returned 200.
 
-The `cuda13.0-vllm0.34.0-r1` image also passed patch application and
-repeat execution without a GPU. This check covers source compatibility
-only. The H20 run above did not exercise the GPUWorks gateway.
+| Date | vLLM | First start | Restart | Completed transcriptions |
+| --- | --- | --- | --- | --- |
+| December 30 | 0.30.0-r4 | 413.2 s | 321.7 s | 6/6 |
+| December 31 | 0.34.0-r1 | 852.8 s | 644.7 s | 6/6 |
+
+On both versions the engine's in-flight request count fell from one to
+zero after each mid-utterance disconnect. Both versions logged the initial
+patch and then `already patched, skipping` for both `connection.py` and
+`voxtral_realtime.py` on restart. For 0.34.0-r1 we captured these log
+lines in a separate same-container run on December 31. We released the GPU
+before the restarted engine became ready in that run.
+
+All checks used the same 10.265 s speech sample (16 kHz mono PCM16,
+no added trailing silence). Each completed transcription returned 26
+non-empty deltas that joined to the `transcription.done` text, including
+the final words “do for your country.”
 
 ### Earlier measurements
 
