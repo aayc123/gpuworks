@@ -9,10 +9,25 @@ import (
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/bus"
 	"gpuworks.ai/gpuworks/internal/server/deploy"
+	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/scheduler"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+func TestInternVL35DistributedPlacement(t *testing.T) {
+	_, spec := catalogSpec(t, "opengvlab/internvl3_5-8b", "bf16-vllm-nvidia-general")
+	for _, gpu := range []placement.GPU{
+		{NNodes: 2, Count: 1, MinMemoryGiB: 16},
+		{NNodes: 2, Count: 1, MinMemoryGiB: 24},
+		{NNodes: 2, Count: 2, MinMemoryGiB: 16},
+	} {
+		got, err := placement.Resolve(t.Context(), spec.Placement.Resolver, gpu)
+		if err != nil || got.Reason != "" || got.GPUMemoryMiBPerDevice != 0 || len(got.Variables) != 0 || got.Prefer != 0 {
+			t.Errorf("expected sharded estimate for %+v, got %+v, err=%v", gpu, got, err)
+		}
+	}
+}
 
 func TestInternVL35NVIDIAAdmission(t *testing.T) {
 	model, spec := catalogSpec(t, "opengvlab/internvl3_5-8b", "bf16-vllm-nvidia-general")
@@ -23,13 +38,31 @@ func TestInternVL35NVIDIAAdmission(t *testing.T) {
 	if index < 0 || index+1 >= len(spec.Args) {
 		t.Fatalf("missing multimodal limits in %v", spec.Args)
 	}
-	var limits map[string]int
-	if err := json.Unmarshal([]byte(spec.Args[index+1]), &limits); err != nil {
+	checkLimits := func(raw string) {
+		t.Helper()
+		var limits map[string]int
+		if err := json.Unmarshal([]byte(raw), &limits); err != nil {
+			t.Fatal(err)
+		}
+		if count, ok := limits["video"]; !ok || count != 0 || len(limits) != 1 {
+			t.Fatalf("expected only video disabled, got %v", limits)
+		}
+	}
+	checkLimits(spec.Args[index+1])
+	engine, err := deploy.SelectEngine(spec.Engine)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if count, ok := limits["video"]; !ok || count != 0 || len(limits) != 1 {
-		t.Fatalf("expected only video disabled, got %v", limits)
+	resolved, err := deploy.ResolveLaunch(builtinLaunchInput(engine, "nvidia", spec, launchOption{runtimeDriver: "docker"}, 1, 1, nil))
+	if err != nil {
+		t.Fatal(err)
 	}
+	cmd := slices.Concat(resolved.Entrypoint, resolved.Argv)
+	const flag = "--limit-mm-per-prompt"
+	if commandFlagCount(cmd, flag) != 1 {
+		t.Fatalf("want %s exactly once in %v", flag, cmd)
+	}
+	checkLimits(commandFlagValue(cmd, flag))
 	st, err := store.Open(filepath.Join(t.TempDir(), "internvl.db"), bus.New())
 	if err != nil {
 		t.Fatal(err)
@@ -80,12 +113,26 @@ func TestInternVL35NVIDIAAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			out := (planning.Input{
+			checkLimits(launch.Quick.LimitMMPerPrompt)
+			plan := planning.Input{
 				Model: &store.Model{Name: model.ModelID, Meta: string(meta), WeightBytes: spec.WeightBytes},
 				Node:  node, Engine: spec.Engine, Quick: launch.Quick, GPUIndexes: indexes,
 				Consent:            scheduler.Consent{CardsChosen: true},
 				RuntimeWeightBytes: spec.RuntimeWeightBytes, PlacementResolver: spec.Placement.Resolver,
-			}).Evaluate(st)
+			}
+			if tc.count == 2 {
+				t.Run("automatic fallback", func(t *testing.T) {
+					auto := plan
+					auto.GPUIndexes = nil
+					auto.Consent.CardsChosen = false
+					got := auto.Evaluate(st)
+					if got.PlacementError != nil || !got.Result.OK || got.Result.Plan == nil ||
+						got.Result.Plan.TP != 2 || !slices.Equal(got.Result.Plan.GPUIndexes, indexes) || got.Placement.GPUMemoryMiBPerDevice != 0 {
+						t.Fatalf("expected automatic two-card placement, got %+v, err=%v", got.Result, got.PlacementError)
+					}
+				})
+			}
+			out := plan.Evaluate(st)
 			if out.PlacementError != nil || out.Result.OK != (tc.refusal == "") {
 				t.Fatalf("result=%+v, placement error=%v, expected refusal %q", out.Result, out.PlacementError, tc.refusal)
 			}

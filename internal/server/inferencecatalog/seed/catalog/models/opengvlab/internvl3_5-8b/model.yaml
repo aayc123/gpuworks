@@ -141,7 +141,7 @@ specs:
     language: starlark
     resolver: |
       def resolve(gpu):
-          if gpu.count != 1:
+          if gpu.nnodes != 1 or gpu.count != 1:
               return {}
           if gpu.min_memory_gib < 22:
               return reject("one GPU requires at least 22 GiB total and 20480 MiB within the configured memory share")
